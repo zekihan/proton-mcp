@@ -16,7 +16,7 @@ require (
 	github.com/sethvargo/go-envconfig/v2 v2.0.0
 	github.com/zekihan/go-commons v1.4.2
 	golang.org/x/image v0.49.0
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.65.0
 	golang.org/x/oauth2 v0.38.0
 	modernc.org/sqlite v1.62.0
 )
