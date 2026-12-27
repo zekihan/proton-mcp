@@ -28,7 +28,7 @@ provider actually returns for the owner on every client.
 | `proton-mcp` | `https://proton-mcp.example.com/auth/callback` | `openid`, `profile`, `email` |
 | `proton-mcp-mcp` | `https://claude.ai/api/mcp/auth_callback`, `http://localhost:33418/callback` | `openid`, `offline_access`; allow refresh tokens and sign JWT access tokens with RS256 |
 | `proton-mcp-codex` | `http://localhost:33418/callback` | As `proton-mcp-mcp`, but public with no secret (`token_endpoint_auth_method: none`) |
-| `proton-mcp-chatgpt` | `https://chatgpt.com/connector_platform_oauth_redirect` | As `proton-mcp-mcp`, with `client_secret_basic` |
+| `proton-mcp-chatgpt` | `https://chatgpt.com/connector_platform_oauth_redirect` | As `proton-mcp-mcp`, with `client_secret_post`; also allow `profile` and `email`, which ChatGPT requests |
 
 Set each MCP client's Authelia audience to `https://proton-mcp.example.com/mcp`
 and set `access_token_signed_response_alg: RS256`. Allow that resource in
@@ -59,7 +59,7 @@ callback_url = "http://localhost:33418/callback"
 ```
 
 In ChatGPT, add a custom MCP server with the same URL, the client ID
-`proton-mcp-chatgpt`, its secret and `client_secret_basic`.
+`proton-mcp-chatgpt` and its secret.
 
 ## Bridge checks
 
