@@ -41,7 +41,7 @@ database and its backups the same access controls as the mailbox.
 | `OIDC_CLIENT_ID` | Required approval-page OAuth client ID |
 | `OIDC_CLIENT_SECRET` | Required approval-page OAuth client secret |
 | `OWNER_SUBJECT` | Required `sub` shared by the owner's browser and MCP tokens |
-| `MCP_CLIENT_ID` | MCP OAuth client ID; empty disables MCP |
+| `MCP_CLIENT_ID` | Comma-separated MCP OAuth client IDs; empty disables MCP |
 | `MCP_AUDIENCE` | `PUBLIC_URL` plus `/mcp` |
 | `COOKIE_INSECURE` | `false`; set true only for local HTTP testing |
 | `IMAP_ADDR` | Required Bridge IMAP address, e.g. `bridge.example.com:1143` |

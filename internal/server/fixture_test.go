@@ -124,9 +124,13 @@ func (fx *fixture) reopen(t *testing.T) {
 	}
 	requireNoError(t, fx.service.Recover(t.Context(), time.Now()))
 	identity, err := auth.New(t.Context(), &auth.Config{
-		PublicURL: publicURL, Issuer: fx.provider.Issuer(),
-		ClientID: fx.provider.ClientID, ClientSecret: fx.provider.ClientSecret,
-		OwnerSubject: owner, MCPClientID: "proton-mcp-mcp", MCPAudience: publicURL + "/mcp",
+		PublicURL:    publicURL,
+		Issuer:       fx.provider.Issuer(),
+		ClientID:     fx.provider.ClientID,
+		ClientSecret: fx.provider.ClientSecret,
+		OwnerSubject: owner,
+		MCPClientIDs: []string{"proton-mcp-mcp"},
+		MCPAudience:  publicURL + "/mcp",
 	}, db)
 	requireNoError(t, err)
 	fx.handler = New(fx.service, identity, mcp.NewHandler(fx.service, "test"))

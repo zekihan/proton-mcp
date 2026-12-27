@@ -92,7 +92,7 @@ func run() error {
 	identity, err := auth.New(authCtx, &auth.Config{
 		PublicURL: cfg.PublicURL, Issuer: cfg.OIDCIssuer, ClientID: cfg.OIDCClientID,
 		ClientSecret: cfg.OIDCClientSecret, OwnerSubject: cfg.OwnerSubject,
-		MCPClientID: cfg.MCPClientID, MCPAudience: cfg.MCPAudience,
+		MCPClientIDs: cfg.MCPClientIDs, MCPAudience: cfg.MCPAudience,
 		CookieInsecure: cfg.CookieInsecure,
 	}, db)
 

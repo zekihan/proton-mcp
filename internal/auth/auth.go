@@ -51,9 +51,9 @@ type Config struct {
 	ClientID     string
 	ClientSecret string
 	OwnerSubject string
-	// MCPClientID is the OAuth client whose access tokens may call /mcp; empty
+	// MCPClientIDs are the OAuth clients whose access tokens may call /mcp; empty
 	// disables MCP.
-	MCPClientID string
+	MCPClientIDs []string
 	// MCPAudience is the resource the access tokens must name in aud.
 	MCPAudience    string
 	CookieInsecure bool
@@ -101,7 +101,7 @@ func New(ctx context.Context, cfg *Config, db *sqlx.DB) (*Service, error) {
 		ClientID:          cfg.ClientID,
 		ClientSecret:      cfg.ClientSecret,
 		OwnerSubject:      cfg.OwnerSubject,
-		MCPClientID:       cfg.MCPClientID,
+		MCPClientIDs:      cfg.MCPClientIDs,
 		MCPAudience:       cfg.MCPAudience,
 		AppName:           "Proton MCP",
 		SessionCookie:     sessionCookie,

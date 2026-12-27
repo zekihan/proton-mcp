@@ -23,7 +23,7 @@ OIDC_ISSUER           https://auth.example.com
 OIDC_CLIENT_ID        browser client for the approval page (homelab: proton-mcp)
 OIDC_CLIENT_SECRET    secret
 OWNER_SUBJECT         the only Authelia subject accepted (both browser and MCP tokens)
-MCP_CLIENT_ID         MCP connector client (homelab: proton-mcp-mcp); empty disables /mcp
+MCP_CLIENT_ID         MCP clients, comma-separated (homelab: proton-mcp-mcp, -codex, -chatgpt); empty disables /mcp
 MCP_AUDIENCE          defaults to PUBLIC_URL + /mcp
 COOKIE_INSECURE       "false"
 IMAP_ADDR             bridge.example.com:1143

@@ -23,7 +23,7 @@ type Config struct {
 	OIDCClientID     string        `env:"OIDC_CLIENT_ID, required"`
 	IMAPAddr         string        `env:"IMAP_ADDR, required"`
 	TelegramChatID   string        `env:"TELEGRAM_CHAT_ID, required"`
-	MCPClientID      string        `env:"MCP_CLIENT_ID"`
+	MCPClientIDs     []string      `env:"MCP_CLIENT_ID"`
 	ListenAddr       string        `env:"LISTEN_ADDR, default=:8080"`
 	PublicURL        string        `env:"PUBLIC_URL, required"`
 	OIDCClientSecret string        `env:"OIDC_CLIENT_SECRET, required"`
@@ -60,7 +60,7 @@ func Load(ctx context.Context) (*Config, error) {
 		cfg.MCPAudience = cfg.PublicURL + "/mcp"
 	}
 
-	if cfg.MCPClientID != "" && !validURL(cfg.MCPAudience, cfg.CookieInsecure, false) {
+	if len(cfg.MCPClientIDs) > 0 && !validURL(cfg.MCPAudience, cfg.CookieInsecure, false) {
 		return nil, errConfig
 	}
 
