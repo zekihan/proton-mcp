@@ -20,21 +20,20 @@ Telegram and DNS.
 ## Authelia
 
 Register separate authorization-code clients with PKCE `S256`; all are
-confidential except the Codex client. Configure the owner policy for each. Set `OWNER_SUBJECT` to the subject the
+confidential. Configure the owner policy for each. Set `OWNER_SUBJECT` to the subject the
 provider actually returns for the owner on every client.
 
 | Client | Redirect URIs | Configuration |
 | --- | --- | --- |
 | `proton-mcp` | `https://proton-mcp.example.com/auth/callback` | `openid`, `profile`, `email` |
 | `proton-mcp-mcp` | `https://claude.ai/api/mcp/auth_callback`, `http://localhost:33418/callback` | `openid`, `offline_access`; allow refresh tokens and sign JWT access tokens with RS256 |
-| `proton-mcp-codex` | `http://localhost:33418/callback` | As `proton-mcp-mcp`, but public with no secret (`token_endpoint_auth_method: none`) |
 | `proton-mcp-chatgpt` | `https://chatgpt.com/connector_platform_oauth_redirect` | As `proton-mcp-mcp`, with `client_secret_post`; also allow `profile` and `email`, which ChatGPT requests |
 
 Set each MCP client's Authelia audience to `https://proton-mcp.example.com/mcp`
 and set `access_token_signed_response_alg: RS256`. Allow that resource in
 access tokens minted for the MCP clients. The access token must include its
 client identifier in `client_id` or `azp`. Configure `MCP_CLIENT_ID` as
-`proton-mcp-mcp,proton-mcp-codex,proton-mcp-chatgpt` and supply the browser client's ID and secret through the
+`proton-mcp-mcp,proton-mcp-chatgpt` and supply the browser client's ID and secret through the
 `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` environment variables.
 [Authelia client configuration](https://www.authelia.com/configuration/identity-providers/openid-connect/clients/)
 
@@ -46,20 +45,9 @@ Claude Code, run the following and enter the MCP client's secret when prompted.
 claude mcp add --transport http --client-id proton-mcp-mcp --client-secret --callback-port 33418 proton-mail https://proton-mcp.example.com/mcp
 ```
 
-For Codex, add the server to `~/.codex/config.toml` and run
-`codex mcp login proton-mail`. Without `callback_url`, Codex appends a suffix to
-the redirect URI and the provider rejects it.
-
-```toml
-[mcp_servers.proton-mail]
-url = "https://proton-mcp.example.com/mcp"
-[mcp_servers.proton-mail.oauth]
-client_id = "proton-mcp-codex"
-callback_url = "http://localhost:33418/callback"
-```
-
 In ChatGPT, add a custom MCP server with the same URL, the client ID
-`proton-mcp-chatgpt` and its secret.
+`proton-mcp-chatgpt` and its secret. Codex reaches the server through the ChatGPT
+account and needs no setup of its own.
 
 ## Bridge checks
 
