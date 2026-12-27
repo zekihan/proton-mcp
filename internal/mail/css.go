@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"golang.org/x/image/colornames"
 )
@@ -25,6 +26,13 @@ var (
 	cssZero    = regexp.MustCompile(`^[+-]?(?:0+(?:\.0*)?|\.0+)(?:[a-z]+|%)?$`)
 	cssPixels  = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:px)?$`)
 	cssRGB     = regexp.MustCompile(`^rgba?\(([0-9.,% /+-]+)\)$`)
+
+	// Sizes that stay zero inside an element without a size.
+	cssRelativeSize = regexp.MustCompile(
+		`^(?:inherit|unset|smaller|larger|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:em|ex|ch|%))$`)
+	cssSize = regexp.MustCompile(
+		`^(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[a-z]+|%)|(?:x{1,3}-)?(?:small|large)|medium|smaller|larger)$`,
+	)
 )
 
 func declarations(style string) map[string]string {
@@ -52,7 +60,7 @@ func declarations(style string) map[string]string {
 }
 
 func hiddenStyle(values map[string]string) bool {
-	for _, property := range []string{"opacity", "font-size", "max-height"} {
+	for _, property := range []string{"opacity", "max-height"} {
 		if cssZero.MatchString(values[property]) {
 			return true
 		}
@@ -60,6 +68,23 @@ func hiddenStyle(values map[string]string) bool {
 
 	return values["display"] == "none" || values["visibility"] == "hidden" ||
 		values["visibility"] == "collapse" || hiddenGeometry(values)
+}
+
+// fontSize returns the declared size, also from the font shorthand, where it is the
+// first size: a weight has no unit and the line height comes later.
+func fontSize(values map[string]string) string {
+	if size := values["font-size"]; size != "" {
+		return size
+	}
+	for _, field := range strings.FieldsFunc(values["font"], func(char rune) bool {
+		return unicode.IsSpace(char) || char == '/'
+	}) {
+		if cssZero.MatchString(field) || cssSize.MatchString(field) {
+			return field
+		}
+	}
+
+	return ""
 }
 
 func hiddenGeometry(values map[string]string) bool {

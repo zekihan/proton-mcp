@@ -183,7 +183,8 @@ func readMultipart(parts message.MultipartReader, alternative bool, attachments 
 		if body.html != "" {
 			htmlTexts = append(htmlTexts, body.html)
 		}
-		if body.text == "" {
+		// A blank text part must not win over the HTML part beside it.
+		if strings.TrimSpace(body.text) == "" {
 			continue
 		}
 

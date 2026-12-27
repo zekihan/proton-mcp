@@ -12,8 +12,43 @@ import (
 )
 
 type visibleElement struct {
-	name   string
+	name  string
+	style textStyle
+}
+
+// textStyle is what children inherit and may override. Elements that hide everything
+// inside them are skipped instead, see hidden and hiddenStyle.
+type textStyle struct {
 	colors inlineColors
+	noSize bool
+	inHead bool
+}
+
+// hidesText reports text in an open head, without a size, or in its background's color.
+func (style textStyle) hidesText() bool {
+	return style.inHead || style.noSize ||
+		(style.colors.color != "" && style.colors.color == style.colors.background)
+}
+
+func (style textStyle) apply(tag html.Token, values map[string]string) textStyle {
+	style.colors = style.colors.apply(values)
+	style.inHead = style.inHead || tag.Data == "head"
+
+	if tag.Data == "font" && slices.ContainsFunc(tag.Attr, func(attr html.Attribute) bool {
+		return attr.Key == "size"
+	}) {
+		style.noSize = false
+	}
+
+	size := fontSize(values)
+	switch {
+	case cssZero.MatchString(size):
+		style.noSize = true
+	case size != "" && !cssRelativeSize.MatchString(size):
+		style.noSize = false
+	}
+
+	return style
 }
 
 func visibleHTML(raw []byte) string {
@@ -24,8 +59,11 @@ func visibleHTML(raw []byte) string {
 		switch kind { //nolint:exhaustive // Only text and element tokens can contribute visible content.
 		case html.StartTagToken, html.SelfClosingTagToken:
 			tag := tokens.Token()
-			element, omit := inspectElement(tag, ancestors)
-			if omit {
+			if tag.Data == "body" {
+				ancestors = closeVisible(ancestors, "head")
+			}
+			values := elementStyle(tag)
+			if hidden(tag) || hiddenStyle(values) {
 				if !voidElement(tag.Data) {
 					skipElement(tokens, tag.Data)
 				}
@@ -33,7 +71,9 @@ func visibleHTML(raw []byte) string {
 				continue
 			}
 			if !voidElement(tag.Data) {
-				ancestors = append(ancestors, element)
+				ancestors = append(ancestors, visibleElement{
+					name: tag.Data, style: inheritedStyle(ancestors).apply(tag, values),
+				})
 			}
 			blockBreak(&text, tag.Data)
 		case html.EndTagToken:
@@ -41,7 +81,9 @@ func visibleHTML(raw []byte) string {
 			ancestors = closeVisible(ancestors, string(name))
 			blockBreak(&text, string(name))
 		case html.TextToken:
-			text.Write(tokens.Text())
+			if !inheritedStyle(ancestors).hidesText() {
+				text.Write(tokens.Text())
+			}
 		default:
 			// Comments and declarations have no visible text.
 		}
@@ -89,17 +131,12 @@ func voidElement(name string) bool {
 	}
 }
 
-func inspectElement(tag html.Token, ancestors []visibleElement) (visibleElement, bool) {
-	values := elementStyle(tag)
-	var colors inlineColors
-	if len(ancestors) > 0 {
-		colors = ancestors[len(ancestors)-1].colors
+func inheritedStyle(ancestors []visibleElement) textStyle {
+	if len(ancestors) == 0 {
+		return textStyle{}
 	}
-	colors = colors.apply(values)
-	omit := hidden(tag) || hiddenStyle(values) ||
-		(colors.color != "" && colors.color == colors.background)
 
-	return visibleElement{name: tag.Data, colors: colors}, omit
+	return ancestors[len(ancestors)-1].style
 }
 
 func closeVisible(ancestors []visibleElement, name string) []visibleElement {
@@ -126,7 +163,6 @@ func hidden(tag html.Token) bool {
 	switch tag.Data {
 	case "script",
 		"style",
-		"head",
 		"title",
 		"template",
 		"noscript",
