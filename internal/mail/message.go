@@ -8,6 +8,7 @@ import (
 	"mime/quotedprintable"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -263,7 +264,13 @@ func displayAddresses(header *mail.Header, name string) []string {
 
 	result := make([]string, 0, len(addrs))
 	for _, addr := range addrs {
-		result = append(result, addr.String())
+		// String would encode a name with other letters than ASCII again.
+		address := (&mail.Address{Address: addr.Address}).String()
+		if addr.Name != "" {
+			address = strconv.QuoteToGraphic(addr.Name) + " " + address
+		}
+
+		result = append(result, address)
 	}
 
 	return result

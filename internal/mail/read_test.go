@@ -64,6 +64,24 @@ func TestReadChoosesVersion(t *testing.T) {
 	}
 }
 
+func TestReadShowsNamesInTheirLetters(t *testing.T) {
+	msg, err := Read([]byte("From: =?utf-8?q?=C3=96rnek_Bankas=C4=B1?= <a@example.com>\n"+
+		"To: b@example.com, =?utf-8?q?=E2=80=AEmoc=2E=22?= <c@example.com>\n\nbody"), ReadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := []string{`"Örnek Bankası" <a@example.com>`}; !slices.Equal(msg.From, want) {
+		t.Errorf("From = %q, want %q", msg.From, want)
+	}
+
+	// Characters that change the reading direction must not hide what follows.
+	want := []string{"<b@example.com>", `"\u202emoc.\"" <c@example.com>`}
+	if !slices.Equal(msg.To, want) {
+		t.Errorf("To = %q, want %q", msg.To, want)
+	}
+}
+
 func TestReadReturnsBodyInParts(t *testing.T) {
 	line := "Ücret 289,90 ₺\n"
 	whole := strings.TrimSpace(strings.Repeat(line, 500))
