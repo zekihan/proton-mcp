@@ -56,6 +56,10 @@ Ungated:
 - list_folders
 - list_messages(folder, limit<=100, cursor, unread_only)
 - search_messages(folder, query fields: from,to,subject,text,since,before, limit<=100, cursor)
+  From, to and subject are compared here with the decoded names, addresses and subject,
+  because Bridge searches the encoded headers and never finds words with other letters than
+  ASCII in them. Text is searched by Bridge in the raw mail, also in its quoted-printable form.
+  It misses phrases that a line break divides and bodies in base64.
   Both listings return each mail's Message-ID, because All Mail repeats what is in Spam and
   Trash under other UIDs.
 - read_message(folder, uid, format?, offset?)  -> BODY.PEEK (never sets \Seen); see

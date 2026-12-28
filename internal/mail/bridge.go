@@ -6,11 +6,13 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"mime"
 	"net"
 	"os"
 	"time"
 
 	"github.com/emersion/go-imap/v2/imapclient"
+	"github.com/emersion/go-message/charset"
 	"github.com/emersion/go-sasl"
 	"github.com/emersion/go-smtp"
 )
@@ -116,7 +118,9 @@ func (bridge *Bridge) imap(ctx context.Context) (*imapclient.Client, func(), err
 		return nil, nil, err
 	}
 
-	client, err := imapclient.NewStartTLS(conn, &imapclient.Options{TLSConfig: cfg})
+	client, err := imapclient.NewStartTLS(conn, &imapclient.Options{
+		TLSConfig: cfg, WordDecoder: &mime.WordDecoder{CharsetReader: charset.Reader},
+	})
 	if err != nil {
 		closeBridge()
 

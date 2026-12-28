@@ -145,6 +145,42 @@ func TestSearchPages(t *testing.T) {
 	}
 }
 
+func TestSearchComparesReadableHeaders(t *testing.T) {
+	fx := newFixture(t)
+	fx.append(t, inbox, "From: =?utf-8?q?=C3=96rnek_Bankas=C4=B1?= <bank@example.com>\r\n"+
+		"To: owner@example.com\r\n"+
+		"Subject: =?utf-8?q?Kredi_Kart=C4=B1_Hesap_=C3=96zeti?=\r\n\r\nbody")
+	fx.append(t, inbox, "From: shop@example.com\r\n"+
+		"Subject: =?utf-8?b?U2lwYXJpxZ9pbml6IHlvbGRh?=\r\n\r\nbody")
+	fx.append(t, inbox, "From: =?iso-8859-9?q?=DEirket?= <c@example.com>\r\n"+
+		"Subject: =?iso-8859-9?q?=DDade?=\r\n\r\nbody")
+
+	for query, want := range map[string][]uint32{
+		`{"subject":"kartı hesap özeti"}`:                {1},
+		`{"subject":"KREDİ KARTI"}`:                      {1},
+		`{"subject":"Siparişiniz"}`:                      {2},
+		`{"subject":"iade"}`:                             {3},
+		`{"from":"örnek bankası"}`:                       {1},
+		`{"from":"şirket"}`:                              {3},
+		`{"from":"example.com"}`:                         {3, 2, 1},
+		`{"to":"owner@example.com","subject":"özeti"}`:   {1},
+		`{"to":"owner@example.com","subject":"sipariş"}`: {},
+	} {
+		var page mail.Page
+		requireNoError(t, fx.tool(t, "search_messages",
+			fmt.Sprintf(`{"folder":"INBOX","query":%s}`, query), &page))
+
+		got := make([]uint32, 0, len(page.Messages))
+		for _, message := range page.Messages {
+			got = append(got, message.UID)
+		}
+
+		if !slices.Equal(got, want) || page.NextCursor != 0 {
+			t.Errorf("%s found %v, want %v", query, got, want)
+		}
+	}
+}
+
 //nolint:gocyclo // One mail holds every kind of file.
 func TestReadAttachments(t *testing.T) {
 	fx := newFixture(t)

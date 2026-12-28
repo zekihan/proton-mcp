@@ -182,18 +182,8 @@ func (query Query) criteria(unread bool) (*imap.SearchCriteria, error) {
 		criteria.NotFlag = []imap.Flag{imap.FlagSeen}
 	}
 
-	for _, field := range []imap.SearchCriteriaHeaderField{
-		{Key: "From", Value: query.From},
-		{Key: "To", Value: query.To},
-		{Key: "Subject", Value: query.Subject},
-	} {
-		if field.Value != "" {
-			criteria.Header = append(criteria.Header, field)
-		}
-	}
-
 	if query.Text != "" {
-		criteria.Text = []string{query.Text}
+		criteria.And(textCriteria(query.Text))
 	}
 
 	for _, date := range []struct {
@@ -260,21 +250,29 @@ func (bridge *Bridge) List(ctx context.Context, folder string, limit int, cursor
 	slices.Sort(uids)
 	slices.Reverse(uids)
 
-	if len(uids) == 0 {
-		return page, nil
+	// One more than fits tells whether there is a next page.
+	for chunk := range slices.Chunk(uids, query.chunkSize(limit)) {
+		matching, err := summaries(client, imap.UIDSetNum(chunk...), query)
+		if err != nil {
+			return Page{Messages: []Summary{}}, err
+		}
+
+		page.Messages = append(page.Messages, matching...)
+		if len(page.Messages) > limit {
+			page.Messages = page.Messages[:limit]
+			page.NextCursor = page.Messages[limit-1].UID
+
+			break
+		}
 	}
 
-	if len(uids) > limit {
-		uids = uids[:limit]
-		page.NextCursor = uint32(uids[len(uids)-1])
-	}
-
-	page.Messages, err = summaries(client, imap.UIDSetNum(uids...))
-
-	return page, err
+	return page, nil
 }
 
-func summaries(client *imapclient.Client, set imap.UIDSet) ([]Summary, error) {
+// summaries returns those of the messages whose addresses and subject match the query.
+func summaries(
+	client *imapclient.Client, set imap.UIDSet, query Query,
+) ([]Summary, error) {
 	data, err := client.Fetch(set, &imap.FetchOptions{UID: true, Envelope: true, Flags: true}).
 		Collect()
 	if err != nil {
@@ -285,6 +283,10 @@ func summaries(client *imapclient.Client, set imap.UIDSet) ([]Summary, error) {
 	for _, message := range data {
 		if message.Envelope == nil {
 			return nil, ErrBridge
+		}
+
+		if !query.matches(message.Envelope) {
+			continue
 		}
 
 		result = append(result, Summary{
@@ -553,7 +555,7 @@ func (bridge *Bridge) DeletePreview(ctx context.Context, folder string, uids []u
 		return 0, nil, err
 	}
 
-	messages, err := summaries(client, set)
+	messages, err := summaries(client, set, Query{})
 
 	numbers, _ := set.Nums()
 	if err == nil && len(messages) != len(numbers) {

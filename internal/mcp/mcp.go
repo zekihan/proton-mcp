@@ -117,6 +117,7 @@ func registerMailbox(server *sdk.Server, svc *actions.Service) {
 		svc,
 		"search_messages",
 		"Search mail by from, to, subject, text or YYYY-MM-DD dates, by descending UID. "+
+			"text also covers bodies but can miss phrases, because long lines are broken in the mail. "+
 			"All Mail also contains Spam and Trash under other UIDs; message_id tells the same mail.",
 		true,
 		func(ctx context.Context, in searchInput, event *store.Event) (mail.Page, error) {
