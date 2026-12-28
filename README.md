@@ -17,8 +17,10 @@ and receives Telegram notifications.
 - A draft with a Bcc header is rejected. Forwarded messages contain text only.
   Permanent deletion is scoped to selected UIDs in Trash or Spam. Replacing a
   draft can expunge only an earlier draft tracked by this service.
-- Mail read through MCP uses BODY.PEEK. HTML previews contain visible plain
-  text and attachment metadata. Telegram and the audit trail omit mail bodies.
+- Mail read through MCP uses BODY.PEEK. HTML becomes visible plain text. PDFs and
+  pictures are read in a sandbox or written anew, within fixed limits, and a linked
+  picture is downloaded only on request and only from a public address. Telegram
+  and the audit trail omit mail content.
 - SMTP acceptance determines the `sent` status. If the result is uncertain,
   check the mailbox before creating another request.
 
@@ -54,7 +56,7 @@ database and its backups the same access controls as the mailbox.
 | `TELEGRAM_API_URL` | `https://api.telegram.org`; HTTPS required except on loopback |
 | `SEND_DELAY` | `3m` |
 | `APPROVAL_TTL` | `1h` |
-| `MAX_BODY_BYTES` | `65536` bytes of decoded text returned by `read_message` before escaping |
+| `MAX_BODY_BYTES` | `40960` bytes of decoded text in one part of a `read_message` body, before escaping; also the maximum |
 | `SAVE_SENT_COPY` | `false`; enable only when Bridge does not file a Sent copy |
 
 ## Build and deploy

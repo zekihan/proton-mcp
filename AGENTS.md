@@ -16,6 +16,8 @@ Guidance for AI agents working in this repository.
 | `internal/store` | SQLite schema and audit records |
 | `internal/auth` | OIDC sign-in, sessions and MCP bearer authentication |
 | `internal/mail` | Bridge IMAP/SMTP and message parsing |
+| `internal/document` | PDFs and pictures: PDFium sandbox, decoding, linked pictures |
+| `internal/limits` | Turns for reading that needs much memory |
 | `internal/actions` | Snapshots, approvals, scheduler and Telegram outbox |
 | `internal/mcp` | Agent tools and tool audit |
 | `internal/server` | HTTP routing, health probe and approval UI |
@@ -33,4 +35,5 @@ make build/docker
 
 - Preserve the authenticated approval and cancellation window for gated actions.
 - Use UID-scoped IMAP operations and check UIDVALIDITY before expunging.
-- Never log mail bodies, raw snapshots or secrets. Use example addresses in fixtures.
+- Reading any mail must stay within 512 MB. `TestCraftedMailStaysWithinPodMemory` checks it.
+- Never log mail bodies, attachments, raw snapshots or secrets. Use example addresses in fixtures.

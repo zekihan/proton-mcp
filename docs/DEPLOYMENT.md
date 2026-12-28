@@ -2,7 +2,10 @@
 
 Run one replica of `ghcr.io/zekihan/proton-mcp` with the Recreate deployment
 strategy. Mount a writable PVC at `/data` and an emptyDir at `/tmp`. Run as
-UID and GID `25120` with `readOnlyRootFilesystem: true`. Keep port 9090 on
+UID and GID `25120` with `readOnlyRootFilesystem: true`. Set the memory limit to
+512Mi, which the reading limits are tested against; the server keeps its Go heap
+within 384 MiB unless `GOMEMLIMIT` is set. The first PDF compiles the PDF library
+into `/data/cache` (21 MB), which takes some 10 seconds. Keep port 9090 on
 the internal network for Prometheus. Route the public TLS ingress to port 8080.
 Use `/livez` for Kubernetes probes. It checks SQLite independently of Bridge.
 Use `/healthz` for external monitoring. It adds an IMAP login and SMTP AUTH
@@ -14,8 +17,10 @@ Telegram continue to use the system roots.
 The host in each Bridge address must match the certificate's subject
 alternative name. Configure IMAP and SMTP for STARTTLS and pass the
 Bridge-issued credentials through Kubernetes Secrets. Keep the Bridge ports
-private and restrict the service's network access to the Bridge, Authelia,
-Telegram and DNS.
+private and restrict the service's network access to the Bridge, Authelia, DNS
+and, for Telegram and linked pictures, public addresses on port 443. Exclude
+private ranges and your own public IPv6 prefix there: the server refuses private
+addresses itself, but cannot know which public ones are yours.
 
 ## Authelia
 

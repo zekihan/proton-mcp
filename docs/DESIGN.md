@@ -11,7 +11,8 @@ examples. Tests use fake IMAP/SMTP servers.
 ghcr.io/zekihan/proton-mcp, built like family-tab (goreleaser + zekihan/release-workflows
 decide/publish, distroless base ghcr.io/zekihan/distroless, USER 25120:25120).
 Ports: 8080 http, 9090 metrics (internal listener, go-commons metrics like family-tab).
-Volume /data (SQLite at /data/proton-mcp.db). /tmp emptyDir. readOnlyRootFilesystem.
+Volume /data (SQLite at /data/proton-mcp.db, the compiled PDF library in /data/cache).
+/tmp emptyDir. readOnlyRootFilesystem. Memory limit 512Mi, see [Reading limits](#reading-limits).
 
 ## Environment (all names fixed)
 PUBLIC_URL            https://proton-mcp.example.com
@@ -35,7 +36,7 @@ TELEGRAM_BOT_TOKEN    secret
 TELEGRAM_CHAT_ID      secret
 SEND_DELAY            3m   (Go duration)
 APPROVAL_TTL          1h
-MAX_BODY_BYTES        65536
+MAX_BODY_BYTES        40960   (one part of a body in read_message; larger values count as 40960)
 TELEGRAM_API_URL      https://api.telegram.org (HTTPS required except on loopback)
 SAVE_SENT_COPY        false
 
@@ -47,16 +48,20 @@ SAVE_SENT_COPY        false
 /auth/login, /auth/callback, /auth/logout   browser OIDC (PKCE) session for approval pages; renewal rotates the session token
 /approve/{id}                 GET shows the exact pending action; POST approve / reject (CSRF-protected, owner session required)
 /queued/{id}/cancel           POST cancel a queued action (owner session, CSRF)
-Security headers, no external assets, no remote fetches.
+Security headers, no external assets. The server fetches nothing from the internet for a
+page. Only read_linked_picture downloads anything a mail names.
 
 ## Tools (MCP)
 Ungated:
 - list_folders
 - list_messages(folder, limit<=100, cursor, unread_only)
-- search_messages(folder, query fields: from,to,subject,text,since,before, limit)
-- read_message(folder, uid)  -> BODY.PEEK (never sets \Seen); HTML->plain text, strip hidden
-  elements/comments/styles/scripts; wrap body in <untrusted_email from="..." subject="...">...</untrusted_email>;
-  cap MAX_BODY_BYTES with truncation note; attachments listed as name/type/size only.
+- search_messages(folder, query fields: from,to,subject,text,since,before, limit<=100, cursor)
+  Both listings return each mail's Message-ID, because All Mail repeats what is in Spam and
+  Trash under other UIDs.
+- read_message(folder, uid, format?, offset?)  -> BODY.PEEK (never sets \Seen); see
+  [Reading mail](#reading-mail)
+- read_attachment(folder, uid, number, pages?, as?)  a PDF or picture in the mail
+- read_linked_picture(folder, uid, number)  downloads one picture the mail links to
 - mark_messages(folder, uids[], read bool), up to 100 UIDs
 - move_messages(folder, uids[], to_folder)  (incl. Trash; discard_draft == move to Trash), up to 100 UIDs
 - save_draft(to[], cc[], subject, body_text, in_reply_to_folder?, in_reply_to_uid?, replace_draft_uid?)
@@ -72,6 +77,68 @@ Gated (create a pending action, Telegram ping with link PUBLIC_URL/approve/{id},
   approval page renders From/To/Cc/Bcc(reject any Bcc)/Subject/body from the snapshot.
 - forward_message(folder, uid, to[], note_text)  body-only forward, no attachments; snapshot built at request time.
 - delete_permanently(folder, uids[])  up to 100 UIDs in Trash or Spam; snapshot lists the messages.
+
+## Reading mail
+read_message returns the visible text. Hidden elements, comments, styles and scripts are
+dropped, table cells in a row are separated with " | ", and the description of a picture
+appears as "[picture: ...]". The body is wrapped in
+<untrusted_email from="..." subject="...">...</untrusted_email>, and every reading result says
+that names and descriptions are untrusted too.
+
+- **Versions.** A mail with a plain-text and an HTML version returns the plain text, or the
+  HTML text when the plain one has less than a third of its length. `format` names the
+  version returned, `other_format` the one also there, and the `format` argument (`plain` or
+  `html`) asks for it. The approval page and forwarding keep using the plain text.
+- **Parts.** A body over MAX_BODY_BYTES comes in parts that end with a line. `next_offset`
+  is the `offset` of the next part, in bytes of the text before escaping.
+- **Numbers.** Attachments and embedded pictures share one numbering, for read_attachment.
+  Linked pictures have their own, with host and description, for read_linked_picture. Hidden
+  pictures and those of one pixel are left out. The first 100 of each are listed.
+- **sender_verified** is true when all of this holds: there is exactly one address in one
+  From header; at least one `Authentication-Results: mail.protonmail.ch` header has a DMARC
+  result; every such result is a pass for exactly the domain of that address; the newest
+  Received header was added by a server under protonmail.ch; and X-Pm-Origin says external.
+  The last two tell mail that Proton received from imported mail, whose results were there
+  before. A forged pass beside a real result fails, because every result counts. Results by
+  another name, such as mailin036.protonmail.ch in mail from 2022, don't count.
+
+read_attachment decides by content, not by the declared type. It returns text and pictures as
+MCP content without a structured result, because clients that prefer one leave pictures out.
+
+- A PDF page with text returns the text, with a note when the page also has pictures. A page
+  without text, or any page with `as: picture`, returns a JPEG of the page. `pages` is a page
+  or a range such as `3-8`. `next_page` names the first page not returned.
+- Text is only divided between pages. A single page with more text than one call returns is
+  cut and says so. Filled-in form fields and notes count as text of the page.
+- A picture (PNG, JPEG, WebP, GIF) returns as a new JPEG, turned as its camera says, so no crafted file is passed on.
+- Password-protected and damaged PDFs are reported as such. Other files are listed but not
+  read.
+
+read_linked_picture takes a number and never an address, so a mail cannot make an agent send
+data out in a link. HTTPS on port 443 only, at most three redirects, no cookies, no referrer.
+The address of every connection is checked after name resolution and must be public. The
+sender can see the download, so it only happens on request.
+
+## Reading limits
+The server has to stay within 512 MB, whatever a mail contains.
+
+| What | Limit |
+| --- | --- |
+| Mail | 64 MB; text parts 16 MB together; 1,000 parts; 1 MB of headers for each part; 2 MB for one tag or run of text in HTML |
+| Attachment | 20 MB |
+| PDF | 100 pages; 192 MB of memory for the library |
+| One read_attachment call | 20 pages, 40 KiB of text, 4 pictures |
+| Returned picture | 1,568 pixels a side, 1 MB |
+| Picture before decoding | 40 million pixels, and 200 MB of memory for decoding |
+| Linked picture | 10 MB |
+
+One document, or mail over 5 MB, is fetched and read at a time, for at most 30 seconds, and
+waits up to 30 seconds for its turn. Requesting or reviewing a large message takes a turn too. Work that outlives its time keeps its turn until it ends.
+At most two smaller mails are read at once. Errors that can pass say "try again later".
+
+PDFs are read by PDFium as WebAssembly (go-pdfium on wazero), without cgo. It gets no files
+and no network, and a fresh instance for each document. Compiling it takes some 10 seconds and
+300 MB, once for each version and kind of processor; the result is cached beside the database.
 
 ## Lifecycle
 pending --approve--> approved_queued (run_at = now+SEND_DELAY) --timer--> sent/done | failed
@@ -92,7 +159,7 @@ No rate limits. Any recipient allowed (approval is the check).
 
 ## Audit
 Every tool call and state transition logged as structured JSON on stdout (action, ids,
-folder, uids, recipients, status). Never log bodies or secrets. Also stored in SQLite audit table.
+folder, uids, recipients, status). Never log bodies, attachments, picture addresses or secrets. Also stored in SQLite audit table.
 
 ## Concurrency
 Single replica (Recreate). One scheduler goroutine; DB is the source of truth; execution
