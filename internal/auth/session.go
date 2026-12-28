@@ -89,7 +89,8 @@ func (svc *Service) createSession(
 	return true
 }
 
-// LogoutHandler serves POST /auth/logout.
+// LogoutHandler serves POST /auth/logout. If the session cannot be deleted it
+// responds 500 and keeps the cookie, so the owner can try again.
 func (svc *Service) LogoutHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !requireMethod(w, r, http.MethodPost) {
@@ -106,7 +107,14 @@ func (svc *Service) LogoutHandler() http.Handler {
 		_, err := svc.db.ExecContext(r.Context(), "DELETE FROM sessions WHERE token_hash = ?",
 			tokenHash(sessionToken(r)))
 		if err != nil {
-			slog.ErrorContext(r.Context(), "Could not delete session on sign-out")
+			slog.ErrorContext(r.Context(), "Could not delete session on sign-out",
+				slog.Any("error", err))
+			// A form posts here. The session may have been renewed on the way,
+			// which makes the form's CSRF token stale.
+			http.Error(w, "Could not sign out. Go back, reload the page and try again.",
+				http.StatusInternalServerError)
+
+			return
 		}
 
 		svc.setCookie(w, sessionCookie, "/", "", -1)

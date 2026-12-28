@@ -147,6 +147,49 @@ func TestSessionRenewalRotatesTokenAndCSRF(t *testing.T) {
 	fx.assertStatus(t, action.ID, actions.Queued)
 }
 
+func TestFailedSignOutKeepsSession(t *testing.T) {
+	fx := newFixture(t)
+	draft := testDraft(t, fx, "Sign out")
+	action := fx.requestSend(t, draft.UID)
+	path := "/approve/" + action.ID
+	cookie := fx.ownerCookie(t, path)
+	form, _ := fx.form(t, action.ID, cookie)
+	exec := func(query string) {
+		t.Helper()
+		_, err := fx.service.DB.ExecContext(t.Context(), query)
+		requireNoError(t, err)
+	}
+	exec(`CREATE TRIGGER keep_sessions BEFORE DELETE ON sessions
+		BEGIN SELECT RAISE(ABORT, 'deletion refused'); END`)
+
+	failed := fx.http(t, http.MethodPost, "/auth/logout", cookie, form)
+	expectCode(t, failed, http.StatusInternalServerError)
+	if len(failed.Result().Cookies()) != 0 || strings.Contains(failed.Body.String(), "refused") {
+		t.Fatalf("failed sign-out: cookies %v, body %s", failed.Result().Cookies(), failed.Body)
+	}
+	expectCode(t, fx.http(t, http.MethodGet, path, cookie, nil), http.StatusOK)
+
+	// A session renewed on the way keeps its replacement cookie.
+	exec("UPDATE sessions SET renewed_at='2000'")
+	failed = fx.http(t, http.MethodPost, "/auth/logout", cookie, form)
+	expectCode(t, failed, http.StatusInternalServerError)
+	cookies := failed.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].MaxAge <= 0 || cookies[0].Value == cookie.Value {
+		t.Fatalf("failed sign-out after renewal: cookies %v", cookies)
+	}
+	renewed := cookies[0]
+	exec("DROP TRIGGER keep_sessions")
+
+	form, _ = fx.form(t, action.ID, renewed)
+	done := fx.http(t, http.MethodPost, "/auth/logout", renewed, form)
+	expectCode(t, done, http.StatusNoContent)
+	cookies = done.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].MaxAge >= 0 {
+		t.Fatalf("sign-out did not clear the cookie: %v", cookies)
+	}
+	expectCode(t, fx.http(t, http.MethodGet, path, renewed, nil), http.StatusSeeOther)
+}
+
 func TestStalledApprovalGetsFreshDeadlineAndExpires(t *testing.T) {
 	fx := newFixture(t)
 	draft := testDraft(t, fx, "Stalled review")
