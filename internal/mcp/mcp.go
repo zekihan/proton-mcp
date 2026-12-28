@@ -34,7 +34,8 @@ type listInput struct {
 type searchInput struct {
 	Folder string     `json:"folder"`
 	Query  mail.Query `json:"query"`
-	Limit  int        `json:"limit,omitempty" jsonschema:"maximum 100; defaults to 100"`
+	Limit  int        `json:"limit,omitempty"  jsonschema:"maximum 100; defaults to 100"`
+	Cursor uint32     `json:"cursor,omitempty" jsonschema:"next_cursor from the previous page"`
 }
 type messageInput struct {
 	Folder string `json:"folder"`
@@ -121,12 +122,13 @@ func registerMailbox(server *sdk.Server, svc *actions.Service) {
 		server,
 		svc,
 		"search_messages",
-		"Search mail by from, to, subject, text or YYYY-MM-DD dates.",
+		"Search mail by from, to, subject, text or YYYY-MM-DD dates, by descending UID. "+
+			"All Mail also contains Spam and Trash under other UIDs; message_id tells the same mail.",
 		true,
 		func(ctx context.Context, in searchInput, event *store.Event) (mail.Page, error) {
 			event.Folder = in.Folder
 
-			return svc.Bridge.List(ctx, in.Folder, in.Limit, 0, false, in.Query)
+			return svc.Bridge.List(ctx, in.Folder, in.Limit, in.Cursor, false, in.Query)
 		},
 	)
 	add(

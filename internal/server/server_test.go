@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -108,6 +109,38 @@ func TestReadMarkMoveAndSearch(t *testing.T) {
 	requireNoError(t, fx.tool(t, "list_messages", `{"folder":"Deleted Items"}`, &page))
 	if len(page.Messages) != 1 || page.Messages[0].Subject != "Example HTML" {
 		t.Fatal("destination is missing the moved message")
+	}
+}
+
+func TestSearchPages(t *testing.T) {
+	fx := newFixture(t)
+	want := make([]string, 0, 5)
+	for i := range 5 {
+		fx.append(t, inbox, fmt.Sprintf(
+			"From: sender@example.com\r\nSubject: Receipt\r\nMessage-ID: <%d@example.com>\r\n\r\nbody",
+			i,
+		))
+		fx.append(t, inbox, "From: sender@example.com\r\nSubject: Other\r\n\r\nbody")
+		want = append(want, fmt.Sprintf("%d@example.com", 4-i))
+	}
+
+	var got []string
+	for cursor := uint32(0); ; {
+		var page mail.Page
+		requireNoError(t, fx.tool(t, "search_messages", fmt.Sprintf(
+			`{"folder":"INBOX","query":{"subject":"Receipt"},"limit":2,"cursor":%d}`,
+			cursor,
+		), &page))
+		for _, message := range page.Messages {
+			got = append(got, message.MessageID)
+		}
+		cursor = page.NextCursor
+		if cursor == 0 || len(got) > len(want) {
+			break
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("message IDs = %v, want %v", got, want)
 	}
 }
 

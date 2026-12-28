@@ -29,12 +29,13 @@ type Location struct {
 }
 
 type Summary struct {
-	Date    time.Time `json:"date"`
-	Subject string    `json:"subject"`
-	From    []string  `json:"from"`
-	To      []string  `json:"to"`
-	UID     uint32    `json:"uid"`
-	Read    bool      `json:"read"`
+	Date      time.Time `json:"date"`
+	Subject   string    `json:"subject"`
+	MessageID string    `json:"message_id,omitempty"`
+	From      []string  `json:"from"`
+	To        []string  `json:"to"`
+	UID       uint32    `json:"uid"`
+	Read      bool      `json:"read"`
 }
 
 type Page struct {
@@ -284,8 +285,9 @@ func summaries(client *imapclient.Client, set imap.UIDSet) ([]Summary, error) {
 		}
 
 		result = append(result, Summary{
-			UID: uint32(message.UID), From: addresses(message.Envelope.From),
-			To: addresses(message.Envelope.To), Subject: message.Envelope.Subject,
+			UID: uint32(message.UID), MessageID: message.Envelope.MessageID,
+			From: addresses(message.Envelope.From),
+			To:   addresses(message.Envelope.To), Subject: message.Envelope.Subject,
 			Date: message.Envelope.Date, Read: slices.Contains(message.Flags, imap.FlagSeen),
 		})
 	}
