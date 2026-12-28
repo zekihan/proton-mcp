@@ -64,6 +64,43 @@ func TestReadPDFTextAndPictures(t *testing.T) {
 	}
 }
 
+func TestReadPDFShowsUnreadableText(t *testing.T) {
+	// The codes of the letters in EBCDIC, as banks print them, with a font that hides it.
+	line := `<F0F461F1F261F2F0F2F640C5E7C1D4D7D3C540839396A48440F2F4F24BF3F8>`
+	coded := documenttest.Page{Content: "BT /F1 10 Tf 40 700 Td " + line + " Tj ET"}
+	raw := documenttest.PDF([]documenttest.Page{statement("1"), coded}, "")
+
+	pdf, err := testReader().ReadPDF(t.Context(), raw, Range{First: 1}, false)
+	if err != nil || len(pdf.Pages) != 2 {
+		t.Fatalf("unexpected pages %+v, error %v", pdf, err)
+	}
+
+	if first := pdf.Pages[0]; first.Unreadable || first.Text == "" {
+		t.Errorf("unexpected text page %+v", first)
+	}
+
+	if second := pdf.Pages[1]; !second.Unreadable || second.Text != "" || second.Picture == nil {
+		t.Errorf("a page with unreadable text must become a picture, got %+v", second)
+	}
+}
+
+func TestUnreadable(t *testing.T) {
+	for text, want := range map[string]bool{
+		"": false,
+		"04.12.2026 ÖRNEK MAĞAZA İSTANBUL 1.234,56 TL": false,
+		"Ödeme için teşekkür ederiz":                   false,
+		"Þetta er dæmi um íslenskan texta með ð og þ":  false,
+		"Пример выписки 1 234,56":                      false,
+		"ðôañòaòðòö@ ÅçÁÔ×ÓÅ@ òôòKóø":                  true,
+		"\x13\x14\x15 \x24\x25 A":                      true,
+		"\ue001\ue002\ue003":                           true,
+	} {
+		if unreadable(text) != want {
+			t.Errorf("unreadable(%q) = %v", text, !want)
+		}
+	}
+}
+
 func TestReadPDFIncludesFormFields(t *testing.T) {
 	page := statement("1")
 	page.Field = "FILLED IN"

@@ -37,6 +37,7 @@ const (
 	maxFormDepth    = 4
 	memoryPages     = 3072 // 192 MB in pages of 64 KB.
 	headerSearch    = 1024
+	unreadableShare = 4 // A page is unreadable when more than one character in this many is.
 	// Leaves time to return the pages that were read before the time ran out.
 	reserveTime = 3 * time.Second
 )
@@ -65,10 +66,11 @@ type Range struct {
 
 type Page struct {
 	Text        string
-	Picture     *Picture // Set for a page without text, or when a picture was asked for.
+	Picture     *Picture // Set for a page without readable text, or when a picture was asked for.
 	Number      int
 	Cut         bool
 	HasPictures bool
+	Unreadable  bool // The page has text, but its fonts do not say which characters it is.
 }
 
 type PDF struct {
@@ -316,7 +318,7 @@ func (doc *openPDF) page(
 	}
 
 	if !asPicture {
-		result.Text, result.Cut, err = doc.text(page)
+		err = doc.text(page, &result)
 		if err != nil {
 			return result, false, ErrPDFPage
 		}
@@ -346,17 +348,17 @@ func (doc *openPDF) page(
 	return result, len(result.Text) <= textRoom, nil
 }
 
-func (doc *openPDF) text(page requests.Page) (string, bool, error) {
+func (doc *openPDF) text(page requests.Page, result *Page) error {
 	loaded, err := doc.FPDFText_LoadPage(&requests.FPDFText_LoadPage{Page: page})
 	if err != nil {
-		return "", false, ErrPDFPage
+		return ErrPDFPage
 	}
 
 	count, err := doc.FPDFText_CountChars(
 		&requests.FPDFText_CountChars{TextPage: loaded.TextPage},
 	)
 	if err != nil {
-		return "", false, ErrPDFPage
+		return ErrPDFPage
 	}
 
 	text := ""
@@ -365,18 +367,26 @@ func (doc *openPDF) text(page requests.Page) (string, bool, error) {
 			TextPage: loaded.TextPage, Count: min(count.Count, maxCallText+1),
 		})
 		if readErr != nil {
-			return "", false, ErrPDFPage
+			return ErrPDFPage
 		}
 
-		text = cleanText(read.Text)
+		text = strings.ToValidUTF8(read.Text, "\uFFFD")
 	}
 
 	_, err = doc.FPDFText_ClosePage(&requests.FPDFText_ClosePage{TextPage: loaded.TextPage})
 	if err != nil {
-		return "", false, ErrPDFPage
+		return ErrPDFPage
 	}
 
+	if unreadable(text) {
+		result.Unreadable = true
+
+		return nil
+	}
+
+	text = cleanText(text)
 	cut := count.Count > maxCallText
+
 	if len(text) > maxCallText {
 		end := maxCallText
 		for !utf8.RuneStart(text[end]) {
@@ -386,14 +396,38 @@ func (doc *openPDF) text(page requests.Page) (string, bool, error) {
 		text, cut = text[:end], true
 	}
 
-	return text, cut, nil
+	result.Text, result.Cut = text, cut
+
+	return nil
 }
 
-// cleanText normalizes line ends and drops control characters. PDFium marks a hyphen at the
-// end of a line with one.
-func cleanText(text string) string {
-	const lineHyphen = '\x02'
+// PDFium marks a hyphen at the end of a line with this control character.
+const lineHyphen = '\x02'
 
+// unreadable reports whether text is most likely made of the codes of a font instead of
+// characters. Such codes turn into control characters and into symbols and accented letters
+// of Latin-1, which are rare in every language.
+func unreadable(text string) bool {
+	var all, wrong int
+
+	for _, char := range text {
+		if unicode.IsSpace(char) || char == lineHyphen {
+			continue
+		}
+
+		all++
+
+		if unicode.IsControl(char) || unicode.Is(unicode.Co, char) ||
+			char == unicode.ReplacementChar || char > unicode.MaxASCII && char <= unicode.MaxLatin1 {
+			wrong++
+		}
+	}
+
+	return wrong*unreadableShare > all
+}
+
+// cleanText normalizes line ends and drops control characters.
+func cleanText(text string) string {
 	return strings.TrimSpace(strings.Map(func(char rune) rune {
 		switch {
 		case char == lineHyphen:
@@ -405,7 +439,7 @@ func cleanText(text string) string {
 		default:
 			return char
 		}
-	}, strings.ToValidUTF8(text, "\uFFFD")))
+	}, text))
 }
 
 // hasPictures looks through the objects of a page. A page with more objects than it checks

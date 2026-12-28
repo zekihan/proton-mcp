@@ -293,8 +293,16 @@ func pdfContent(result fileResult, pdf document.PDF) ([]sdk.Content, error) {
 		number := strconv.Itoa(page.Number)
 
 		if page.Picture != nil {
-			content = append(content,
-				&sdk.TextContent{Text: "Page " + number + " as a picture, untrusted:"},
+			reason := ""
+			if page.Unreadable {
+				reason = " because its text is unreadable"
+			}
+
+			content = append(
+				content,
+				&sdk.TextContent{
+					Text: "Page " + number + " as a picture" + reason + ", untrusted:",
+				},
 				&sdk.ImageContent{Data: page.Picture.Data, MIMEType: pictureType},
 			)
 

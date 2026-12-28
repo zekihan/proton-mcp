@@ -108,6 +108,9 @@ MCP content without a structured result, because clients that prefer one leave p
 - A PDF page with text returns the text, with a note when the page also has pictures. A page
   without text, or any page with `as: picture`, returns a JPEG of the page. `pages` is a page
   or a range such as `3-8`. `next_page` names the first page not returned.
+- Some PDFs, such as the statements of one bank, have text whose fonts do not say which
+  characters it is. A page whose text is more than a quarter control characters, private
+  characters or Latin-1 symbols and accented letters returns a picture, and says why.
 - Text is only divided between pages. A single page with more text than one call returns is
   cut and says so. Filled-in form fields and notes count as text of the page.
 - A picture (PNG, JPEG, WebP, GIF) returns as a new JPEG, turned as its camera says, so no crafted file is passed on.
