@@ -37,6 +37,8 @@ import (
 
 	"github.com/zekihan/proton-mcp/internal/actions"
 	"github.com/zekihan/proton-mcp/internal/auth"
+	"github.com/zekihan/proton-mcp/internal/document"
+	"github.com/zekihan/proton-mcp/internal/document/documenttest"
 	"github.com/zekihan/proton-mcp/internal/mail"
 	"github.com/zekihan/proton-mcp/internal/mcp"
 	"github.com/zekihan/proton-mcp/internal/store"
@@ -64,6 +66,7 @@ type fixture struct {
 	delivered     chan []byte
 	notifications chan string
 	dbPath        string
+	caPath        string
 	rejectSMTP    atomic.Bool
 	smtpAuthGate  atomic.Pointer[callGate]
 	smtpMailGate  atomic.Pointer[callGate]
@@ -120,7 +123,7 @@ func (fx *fixture) reopen(t *testing.T) {
 	fx.service = &actions.Service{
 		PublicURL: publicURL,
 		DB:        db, Bridge: old.Bridge, Delay: old.Delay, TTL: old.TTL,
-		MaxBody: old.MaxBody, Telegram: old.Telegram,
+		MaxBody: old.MaxBody, Telegram: old.Telegram, Documents: old.Documents,
 	}
 	requireNoError(t, fx.service.Recover(t.Context(), time.Now()))
 	identity, err := auth.New(t.Context(), &auth.Config{
@@ -138,7 +141,8 @@ func (fx *fixture) reopen(t *testing.T) {
 
 func (fx *fixture) startMail(t *testing.T) {
 	t.Helper()
-	serverTLS, clientTLS := mailTLS(t)
+	serverTLS, clientTLS, caPath := mailTLS(t)
+	fx.caPath = caPath
 	fx.user = imapmemserver.NewUser(username, password)
 	for _, name := range testFolders {
 		requireNoError(t, fx.user.Create(name, nil))
@@ -188,7 +192,8 @@ func (fx *fixture) startMail(t *testing.T) {
 			IMAPAddr: imapListener.Addr().String(), SMTPAddr: smtpListener.Addr().String(),
 			Username: username, Password: password, TLSConfig: clientTLS,
 		},
-		Delay: 3 * time.Minute, TTL: time.Hour, MaxBody: 40,
+		Documents: &document.Reader{CacheDir: documenttest.CacheDir()},
+		Delay:     3 * time.Minute, TTL: time.Hour, MaxBody: 40,
 	}
 }
 
@@ -248,7 +253,7 @@ func listen(t *testing.T) net.Listener {
 	return listener
 }
 
-func mailTLS(t *testing.T) (*tls.Config, *tls.Config) {
+func mailTLS(t *testing.T) (*tls.Config, *tls.Config, string) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	requireNoError(t, err)
@@ -271,7 +276,7 @@ func mailTLS(t *testing.T) (*tls.Config, *tls.Config) {
 	return &tls.Config{
 		MinVersion:   tls.VersionTLS12,
 		Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}},
-	}, clientTLS
+	}, clientTLS, caPath
 }
 
 type callGate struct {
@@ -490,7 +495,35 @@ func (fx *fixture) bearer(t *testing.T, subject string) string {
 	return raw
 }
 
+type toolContent struct {
+	Type     string `json:"type"`
+	Text     string `json:"text"`
+	MIMEType string `json:"mimeType"` //nolint:tagliatelle // Decode MCP wire fields.
+	Data     []byte `json:"data"`
+}
+
 func (fx *fixture) tool(t *testing.T, name, args string, into any) error {
+	t.Helper()
+	structured, _, err := fx.call(t, name, args)
+	if err != nil || into == nil {
+		return err
+	}
+	err = json.Unmarshal(structured, into)
+	if err != nil {
+		return fmt.Errorf("decode tool output: %w", err)
+	}
+
+	return nil
+}
+
+func (fx *fixture) toolContent(t *testing.T, name, args string) ([]toolContent, error) {
+	t.Helper()
+	_, content, err := fx.call(t, name, args)
+
+	return content, err
+}
+
+func (fx *fixture) call(t *testing.T, name, args string) (json.RawMessage, []toolContent, error) {
 	t.Helper()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", strings.NewReader(
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+name+`","arguments":`+args+`}}`,
@@ -505,26 +538,18 @@ func (fx *fixture) tool(t *testing.T, name, args string, into any) error {
 	var body struct {
 		Result struct {
 			Structured json.RawMessage `json:"structuredContent"`
-			Content    []struct {
-				Text string `json:"text"`
-			} `json:"content"`
-			IsError bool `json:"isError"`
+			Content    []toolContent   `json:"content"`
+			IsError    bool            `json:"isError"`
 		} `json:"result"`
 		Error json.RawMessage `json:"error"`
 	}
 	requireNoError(t, json.Unmarshal(resp.Body.Bytes(), &body))
 	if len(body.Error) != 0 {
-		return fmt.Errorf("%w: %s", errTestRPC, body.Error)
+		return nil, nil, fmt.Errorf("%w: %s", errTestRPC, body.Error)
 	}
 	if body.Result.IsError {
-		return fmt.Errorf("%w: %s", errTestRPC, body.Result.Content[0].Text)
-	}
-	if into != nil {
-		err := json.Unmarshal(body.Result.Structured, into)
-		if err != nil {
-			return fmt.Errorf("decode tool output: %w", err)
-		}
+		return nil, nil, fmt.Errorf("%w: %s", errTestRPC, body.Result.Content[0].Text)
 	}
 
-	return nil
+	return body.Result.Structured, body.Result.Content, nil
 }

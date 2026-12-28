@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"runtime/debug"
 	"syscall"
 	"time"
 
@@ -17,6 +19,8 @@ import (
 	"github.com/zekihan/proton-mcp/internal/actions"
 	"github.com/zekihan/proton-mcp/internal/auth"
 	"github.com/zekihan/proton-mcp/internal/config"
+	"github.com/zekihan/proton-mcp/internal/document"
+	"github.com/zekihan/proton-mcp/internal/limits"
 	"github.com/zekihan/proton-mcp/internal/mail"
 	"github.com/zekihan/proton-mcp/internal/mcp"
 	"github.com/zekihan/proton-mcp/internal/server"
@@ -61,6 +65,8 @@ func run() error {
 		return err
 	}
 
+	limitMemory()
+
 	db, err := store.Open(ctx, cfg.DBPath)
 	if err != nil {
 		return err
@@ -78,6 +84,8 @@ func run() error {
 			IMAPAddr: cfg.IMAPAddr, SMTPAddr: cfg.SMTPAddr,
 			Username: cfg.BridgeUsername, Password: cfg.BridgePassword, TLSConfig: bridgeTLS,
 		}, Delay: cfg.SendDelay, TTL: cfg.ApprovalTTL, MaxBody: cfg.MaxBodyBytes,
+		// The library compiled for reading PDFs stays beside the database, on the data volume.
+		Documents:    &document.Reader{CacheDir: filepath.Join(filepath.Dir(cfg.DBPath), "cache")},
 		SaveSentCopy: cfg.SaveSentCopy, PublicURL: cfg.PublicURL, Telegram: &actions.Telegram{
 			PublicURL: cfg.PublicURL, APIURL: cfg.TelegramAPIURL,
 			Token: cfg.TelegramBotToken, ChatID: cfg.TelegramChatID,
@@ -103,6 +111,14 @@ func run() error {
 	}
 
 	return runServers(ctx, cfg, svc, identity)
+}
+
+// limitMemory makes the garbage collector keep the server within the 512 MB it is meant to
+// run in, unless GOMEMLIMIT says otherwise.
+func limitMemory() {
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(limits.HeapBytes)
+	}
 }
 
 func runServers(

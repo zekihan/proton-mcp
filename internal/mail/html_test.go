@@ -5,6 +5,16 @@ import (
 	"testing"
 )
 
+func visibleText(t *testing.T, markup string) string {
+	t.Helper()
+	text, _, err := visibleHTML([]byte(markup))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return text
+}
+
 func TestVisibleHTMLSuppressesHiddenContent(t *testing.T) {
 	cases := map[string]string{
 		"aria":           `<div aria-hidden="TRUE">hidden text</div>`,
@@ -37,7 +47,7 @@ func TestVisibleHTMLSuppressesHiddenContent(t *testing.T) {
 	}
 	for name, markup := range cases {
 		t.Run(name, func(t *testing.T) {
-			preview := visibleHTML([]byte("before" + markup + "after"))
+			preview := visibleText(t, "before"+markup+"after")
 			if strings.Contains(preview, "hidden text") ||
 				!strings.Contains(preview, "before") || !strings.Contains(preview, "after") {
 				t.Fatalf("unexpected text %q", preview)
@@ -55,7 +65,7 @@ func TestVisibleHTMLRetainsVisibleNeighbors(t *testing.T) {
 		<span style="clip-path:inset(5%)">fourth</span>
 	</div>`
 	if got := strings.Fields(
-		visibleHTML([]byte(raw)),
+		visibleText(t, raw),
 	); strings.Join(
 		got,
 		" ",
@@ -78,7 +88,7 @@ func TestVisibleHTMLReadsTextInsideWrappers(t *testing.T) {
 	}
 	for name, markup := range cases {
 		t.Run(name, func(t *testing.T) {
-			if got := visibleHTML([]byte(markup)); got != "shown" {
+			if got := visibleText(t, markup); got != "shown" {
 				t.Fatalf("unexpected text %q", got)
 			}
 		})
@@ -87,7 +97,7 @@ func TestVisibleHTMLReadsTextInsideWrappers(t *testing.T) {
 
 func TestVisibleHTMLHidesTextBesideSizedChildren(t *testing.T) {
 	raw := `<div style="font-size:0">hidden<p style="font-size:14px">shown</p>hidden</div>`
-	if got := visibleHTML([]byte(raw)); got != "shown" {
+	if got := visibleText(t, raw); got != "shown" {
 		t.Fatalf("unexpected text %q", got)
 	}
 }
@@ -110,7 +120,7 @@ Content-Type: text/html; charset=utf-8
 --part--
 `, "\n", "\r\n")
 
-	msg, err := Inspect([]byte(raw), 1024)
+	msg, err := Inspect([]byte(raw))
 	if err != nil || msg.Body != "Total 4.70 USD" {
 		t.Fatalf("unexpected body %q, error %v", msg.Body, err)
 	}

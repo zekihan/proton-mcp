@@ -24,6 +24,9 @@ var (
 	ErrUIDLimit = errors.New("uids must contain at most 100 entries")
 	ErrInput    = errors.New("invalid mail arguments")
 	ErrTooLarge = errors.New("message exceeds the supported size")
+
+	ErrNoAttachment = errors.New("the message has no attachment or picture with this number")
+	ErrFileSize     = errors.New("the file is larger than 20 MB")
 )
 
 var errBridgeCA = errors.New("BRIDGE_CA_FILE must contain a readable PEM CA bundle")

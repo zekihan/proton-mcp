@@ -3,12 +3,15 @@ package mail
 import (
 	"bytes"
 	"context"
+	"io"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
+
+	"github.com/zekihan/proton-mcp/internal/limits"
 )
 
 const (
@@ -317,54 +320,128 @@ func addresses(raw []imap.Address) []string {
 	return addrs
 }
 
+// Raw returns a whole message.
 func (bridge *Bridge) Raw(
 	ctx context.Context,
 	folder string,
 	uid uint32,
 ) (Location, []byte, error) {
+	var loc Location
+
+	raw, err := WithMessage(ctx, bridge, folder, uid,
+		func(_ context.Context, found Location, raw []byte) ([]byte, error) {
+			loc = found
+
+			return raw, nil
+		})
+	if err != nil {
+		return Location{Folder: folder, UID: uid}, nil, err
+	}
+
+	return loc, raw, nil
+}
+
+// WithMessage fetches a message without marking it read and passes it to use. Large mail is
+// fetched and used one at a time.
+func WithMessage[T any](
+	ctx context.Context, bridge *Bridge, folder string, uid uint32,
+	use func(context.Context, Location, []byte) (T, error),
+) (T, error) {
+	var none T
+
 	loc := Location{Folder: folder, UID: uid}
 
 	set, err := uidSet([]uint32{uid})
 	if err != nil {
-		return loc, nil, err
+		return none, err
 	}
 
 	client, closeBridge, err := bridge.imap(ctx)
 	if err != nil {
-		return loc, nil, err
+		return none, err
 	}
 	defer closeBridge()
 
 	loc.Validity, err = selectFolder(client, folder, true)
 	if err != nil {
-		return loc, nil, err
+		return none, err
 	}
 
-	section := &imap.FetchItemBodySection{
-		Peek: true, Partial: &imap.SectionPartial{Size: maxMessageBytes + 1},
-	}
-
-	messages, err := client.Fetch(set, &imap.FetchOptions{
-		UID: true, BodySection: []*imap.FetchItemBodySection{section},
-	}).Collect()
+	size, err := messageSize(client, set, uid)
 	if err != nil {
-		return loc, nil, ErrBridge
+		return none, err
+	}
+
+	return limits.BySize(ctx, size, func(ctx context.Context) (T, error) {
+		raw, err := fetchMessage(client, set, uid)
+		if err != nil {
+			return none, err
+		}
+
+		return use(ctx, loc, raw)
+	})
+}
+
+func messageSize(client *imapclient.Client, set imap.UIDSet, uid uint32) (int64, error) {
+	messages, err := client.Fetch(set, &imap.FetchOptions{UID: true, RFC822Size: true}).Collect()
+	if err != nil {
+		return 0, ErrBridge
 	}
 
 	if len(messages) != 1 || uint32(messages[0].UID) != uid {
-		return loc, nil, ErrNotFound
+		return 0, ErrNotFound
 	}
 
-	raw := messages[0].FindBodySection(section)
-	if len(raw) > maxMessageBytes {
-		return loc, nil, ErrTooLarge
+	if messages[0].RFC822Size > maxMessageBytes {
+		return 0, ErrTooLarge
 	}
 
-	if len(raw) == 0 {
-		return loc, nil, ErrNotFound
+	return messages[0].RFC822Size, nil
+}
+
+// fetchMessage reads into a buffer of the announced size, because growing one would need
+// more than twice the memory.
+func fetchMessage(client *imapclient.Client, set imap.UIDSet, uid uint32) ([]byte, error) {
+	cmd := client.Fetch(set, &imap.FetchOptions{
+		UID: true, BodySection: []*imap.FetchItemBodySection{{
+			Peek: true, Partial: &imap.SectionPartial{Size: maxMessageBytes + 1},
+		}},
+	})
+
+	var (
+		raw   []byte
+		found imap.UID
+	)
+
+	for message := cmd.Next(); message != nil; message = cmd.Next() {
+		for item := message.Next(); item != nil; item = message.Next() {
+			switch data := item.(type) {
+			case imapclient.FetchItemDataUID:
+				found = data.UID
+			case imapclient.FetchItemDataBodySection:
+				if data.Literal == nil || data.Literal.Size() > maxMessageBytes {
+					continue
+				}
+
+				raw = make([]byte, data.Literal.Size())
+
+				_, err := io.ReadFull(data.Literal, raw)
+				if err != nil {
+					raw = nil
+				}
+			}
+		}
 	}
 
-	return loc, raw, nil
+	if cmd.Close() != nil {
+		return nil, ErrBridge
+	}
+
+	if len(raw) == 0 || uint32(found) != uid {
+		return nil, ErrNotFound
+	}
+
+	return raw, nil
 }
 
 func (bridge *Bridge) Mark(ctx context.Context, folder string, uids []uint32, read bool) error {

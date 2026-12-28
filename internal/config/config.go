@@ -35,7 +35,7 @@ type Config struct {
 	LogLevel         slog.Level    `env:"LOG_LEVEL, default=INFO"`
 	SendDelay        time.Duration `env:"SEND_DELAY, default=3m"`
 	ApprovalTTL      time.Duration `env:"APPROVAL_TTL, default=1h"`
-	MaxBodyBytes     int           `env:"MAX_BODY_BYTES, default=65536"`
+	MaxBodyBytes     int           `env:"MAX_BODY_BYTES, default=40960"`
 	CookieInsecure   bool          `env:"COOKIE_INSECURE, default=false"`
 	SaveSentCopy     bool          `env:"SAVE_SENT_COPY, default=false"`
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/emersion/go-imap/v2"
 
 	"github.com/zekihan/proton-mcp/internal/actions"
+	"github.com/zekihan/proton-mcp/internal/document/documenttest"
 	"github.com/zekihan/proton-mcp/internal/mail"
 )
 
@@ -141,6 +142,93 @@ func TestSearchPages(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("message IDs = %v, want %v", got, want)
+	}
+}
+
+//nolint:gocyclo // One mail holds every kind of file.
+func TestReadAttachments(t *testing.T) {
+	fx := newFixture(t)
+	pdf := documenttest.PDF([]documenttest.Page{
+		{Content: documenttest.Lines([]string{"04.12.2026", "EXAMPLE <CLOUD>", "242,38"})}, {},
+	}, "")
+	uid := fx.append(t, inbox, attachmentMail(
+		pdf, documenttest.PNG(20, 10, 8, 6, 0, 32), []byte("PK\x03\x04"),
+		documenttest.PDF([]documenttest.Page{{}}, documenttest.Protected()),
+	))
+
+	call := func(tool, args string) []toolContent {
+		t.Helper()
+		content, err := fx.toolContent(
+			t,
+			tool,
+			fmt.Sprintf(`{"folder":"INBOX","uid":%d,%s}`, uid, args),
+		)
+		requireNoError(t, err)
+
+		return content
+	}
+
+	content := call("read_attachment", `"number":1`)
+	if len(content) != 4 || !strings.Contains(content[0].Text, `"page_count":2`) ||
+		!strings.Contains(
+			content[1].Text,
+			"04.12.2026 EXAMPLE &lt;CLOUD&gt; 242,38</untrusted_attachment>",
+		) ||
+		content[3].Type != "image" || content[3].MIMEType != "image/jpeg" || len(content[3].Data) == 0 {
+		t.Fatalf("unexpected PDF content %+v", content)
+	}
+
+	content = call("read_attachment", `"number":1,"pages":"1","as":"picture"`)
+	if len(content) != 3 || !strings.Contains(content[0].Text, `"next_page":2`) ||
+		content[2].Type != "image" {
+		t.Fatalf("unexpected page picture %+v", content)
+	}
+
+	content = call("read_attachment", `"number":2`)
+	if len(content) != 2 || content[1].Type != "image" ||
+		!strings.Contains(content[0].Text, "untrusted") {
+		t.Fatalf("unexpected picture %+v", content)
+	}
+
+	for args, want := range map[string]string{
+		`"number":3`:               "only PDFs",
+		`"number":4`:               "password-protected",
+		`"number":5`:               "no attachment or picture",
+		`"number":1,"pages":"x"`:   "pages must be",
+		`"number":1,"pages":"2-1"`: "pages must be",
+		`"number":1,"pages":"3"`:   "no such page",
+		`"number":1,"as":"text"`:   "as must be",
+	} {
+		_, err := fx.toolContent(
+			t,
+			"read_attachment",
+			fmt.Sprintf(`{"folder":"INBOX","uid":%d,%s}`, uid, args),
+		)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: error = %v, want %q", args, err, want)
+		}
+	}
+
+	var page mail.Page
+	requireNoError(t, fx.tool(t, "list_messages", `{"folder":"INBOX","unread_only":true}`, &page))
+	if len(page.Messages) != 1 {
+		t.Error("reading an attachment marked the message read")
+	}
+}
+
+func TestReadLinkedPictureStaysPublic(t *testing.T) {
+	fx := newFixture(t)
+	uid := fx.append(t, inbox, craftedMail("text/html",
+		`<img src="https://127.0.0.1/a.png" alt="Receipt"><img src="http://example.com/b.png">`))
+
+	for number, want := range map[int]string{
+		1: "not on a public HTTPS server", 2: "not on a public HTTPS server", 3: "no attachment or picture",
+	} {
+		_, err := fx.toolContent(t, "read_linked_picture",
+			fmt.Sprintf(`{"folder":"INBOX","uid":%d,"number":%d}`, uid, number))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("picture %d: error = %v, want %q", number, err, want)
+		}
 	}
 }
 
@@ -458,7 +546,7 @@ func TestForwardAndTrashDelete(t *testing.T) {
 	fx.assertStatus(t, action.ID, actions.Sent)
 	select {
 	case raw := <-fx.delivered:
-		msg, err := mail.Inspect(raw, 0)
+		msg, err := mail.Inspect(raw)
 		requireNoError(t, err)
 		if len(msg.Attachments) != 0 || !strings.Contains(msg.Body, secretBody) ||
 			!strings.Contains(

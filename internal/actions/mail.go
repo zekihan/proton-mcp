@@ -147,30 +147,30 @@ func (svc *Service) RequestSend(ctx context.Context, uid uint32) (Action, error)
 		return Action{}, err
 	}
 
-	loc, raw, err := svc.Bridge.Raw(ctx, folder, uid)
-	if err != nil {
-		return Action{}, err
-	}
-
-	return svc.requestMail(ctx, SendDraft, loc, raw)
+	return mail.WithMessage(ctx, svc.Bridge, folder, uid,
+		func(ctx context.Context, loc mail.Location, raw []byte) (Action, error) {
+			return svc.requestMail(ctx, SendDraft, loc, raw)
+		})
 }
 
 func (svc *Service) RequestForward(ctx context.Context, folder string, uid uint32, to []string,
 	note string,
 ) (Action, error) {
-	loc, raw, err := svc.Bridge.Raw(ctx, folder, uid)
-	if err != nil {
-		return Action{}, err
-	}
+	var loc mail.Location
 
-	msg, err := mail.Inspect(raw, 0)
+	msg, err := mail.WithMessage(ctx, svc.Bridge, folder, uid,
+		func(_ context.Context, found mail.Location, raw []byte) (mail.Message, error) {
+			loc = found
+
+			return mail.Inspect(raw)
+		})
 	if err != nil {
 		return Action{}, err
 	}
 
 	note += "\n\n---------- Forwarded message ----------\n" + msg.Body
 
-	raw, _, err = mail.Build(svc.Bridge.Username, mail.Compose{
+	raw, _, err := mail.Build(svc.Bridge.Username, mail.Compose{
 		To: to, Subject: "Fwd: " + strings.Join(strings.Fields(msg.Subject), " "), BodyText: note,
 	}, nil)
 	if err != nil {
@@ -188,7 +188,7 @@ func (svc *Service) requestMail(ctx context.Context, kind string, loc mail.Locat
 		return Action{}, err
 	}
 
-	msg, err := mail.Inspect(raw, 0)
+	msg, err := mail.Inspect(raw)
 	if err != nil {
 		return Action{}, err
 	}

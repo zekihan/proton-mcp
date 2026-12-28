@@ -36,7 +36,7 @@ func TestInspectToleratesUnknownCharsetAndEncoding(t *testing.T) {
 				"--example--\r\n",
 			body: "Hello world",
 			attachments: []Attachment{
-				{Name: "example.bin", Type: "application/octet-stream", Size: 7},
+				{Name: "example.bin", Type: "application/octet-stream", Size: 7, Number: 1},
 			},
 		},
 		{
@@ -49,7 +49,7 @@ func TestInspectToleratesUnknownCharsetAndEncoding(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := Inspect([]byte(tt.raw), 0)
+			got, err := Inspect([]byte(tt.raw))
 			if err != nil {
 				t.Fatalf("Inspect() error = %v", err)
 			}
@@ -77,7 +77,7 @@ func TestInspectRejectsMalformedMIME(t *testing.T) {
 			"--example\r\nInvalid header\r\n\r\nBody\r\n--example--\r\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := Inspect([]byte(raw), 0)
+			_, err := Inspect([]byte(raw))
 			if !errors.Is(err, ErrInput) {
 				t.Fatalf("Inspect() error = %v, want %v", err, ErrInput)
 			}

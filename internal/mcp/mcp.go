@@ -4,10 +4,8 @@ package mcp
 import (
 	"context"
 	"errors"
-	"html"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -70,11 +68,6 @@ type actionInput struct {
 type statusResult struct {
 	Status string `json:"status"`
 }
-type readResult struct {
-	mail.Message
-
-	Note string `json:"note,omitempty"`
-}
 
 func NewHandler(svc *actions.Service, version string) http.Handler {
 	if version == "" {
@@ -90,6 +83,7 @@ func NewHandler(svc *actions.Service, version string) http.Handler {
 		})
 	server.AddReceivingMiddleware(auditToolCalls(svc))
 	registerMailbox(server, svc)
+	registerReading(server, svc)
 	registerActions(server, svc)
 
 	return sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server },
@@ -129,18 +123,6 @@ func registerMailbox(server *sdk.Server, svc *actions.Service) {
 			event.Folder = in.Folder
 
 			return svc.Bridge.List(ctx, in.Folder, in.Limit, in.Cursor, false, in.Query)
-		},
-	)
-	add(
-		server,
-		svc,
-		"read_message",
-		"Read plain text and attachment metadata without marking the message read.",
-		true,
-		func(ctx context.Context, in messageInput, event *store.Event) (readResult, error) {
-			event.Folder, event.UIDs = in.Folder, []uint32{in.UID}
-
-			return read(ctx, svc, in)
 		},
 	)
 	add(server, svc, "mark_messages", "Set or clear the read flag on the given UIDs.", false,
@@ -260,35 +242,43 @@ func registerActions(server *sdk.Server, svc *actions.Service) {
 	)
 }
 
-func read(ctx context.Context, svc *actions.Service, in messageInput) (readResult, error) {
-	_, raw, err := svc.Bridge.Raw(ctx, in.Folder, in.UID)
-	if err != nil {
-		return readResult{}, err
-	}
-
-	msg, err := mail.Inspect(raw, svc.MaxBody)
-	if err != nil {
-		return readResult{}, err
-	}
-
-	msg.Body = `<untrusted_email from="` + html.EscapeString(strings.Join(msg.From, ", ")) +
-		`" subject="` + html.EscapeString(msg.Subject) + `">` +
-		html.EscapeString(msg.Body) + "</untrusted_email>"
-
-	result := readResult{Message: msg}
-	if msg.Truncated {
-		result.Note = "Body truncated at MAX_BODY_BYTES."
-	}
-
-	return result, nil
-}
-
 func add[In, Out any](
 	server *sdk.Server,
 	svc *actions.Service,
 	name, description string,
 	readonly bool,
 	handler func(context.Context, In, *store.Event) (Out, error),
+) {
+	register(server, svc, name, description, readonly,
+		func(ctx context.Context, input In, event *store.Event) (*sdk.CallToolResult, Out, error) {
+			result, err := handler(ctx, input, event)
+
+			return nil, result, err
+		})
+}
+
+// addContent adds a reading tool that returns text and pictures. It has no structured
+// result, because clients that prefer one would leave the pictures out.
+func addContent[In any](
+	server *sdk.Server,
+	svc *actions.Service,
+	name, description string,
+	handler func(context.Context, In, *store.Event) ([]sdk.Content, error),
+) {
+	register(server, svc, name, description, true,
+		func(ctx context.Context, input In, event *store.Event) (*sdk.CallToolResult, any, error) {
+			content, err := handler(ctx, input, event)
+
+			return &sdk.CallToolResult{Content: content}, nil, err
+		})
+}
+
+func register[In, Out any](
+	server *sdk.Server,
+	svc *actions.Service,
+	name, description string,
+	readonly bool,
+	handler func(context.Context, In, *store.Event) (*sdk.CallToolResult, Out, error),
 ) {
 	sdk.AddTool(server, &sdk.Tool{
 		Name:        name,
@@ -300,7 +290,7 @@ func add[In, Out any](
 		ctx, stop := context.WithTimeout(ctx, toolTimeout)
 		defer stop()
 
-		result, err := handler(ctx, input, &event)
+		content, result, err := handler(ctx, input, &event)
 
 		event.Status = actions.Done
 		if action, ok := any(result).(actions.Action); ok && err == nil {
@@ -316,7 +306,7 @@ func add[In, Out any](
 
 		finishAudit(ctx, svc, event)
 
-		return nil, result, publicError(err)
+		return content, result, publicError(err)
 	})
 }
 
@@ -358,6 +348,8 @@ func publicError(err error) error {
 		errors.Is(err, mail.ErrTooLarge), errors.Is(err, mail.ErrUnsafe),
 		errors.Is(err, mail.ErrBridge), errors.Is(err, mail.ErrUIDLimit),
 		errors.Is(err, actions.ErrConflict), errors.Is(err, actions.ErrTooLate):
+		return err
+	case readingError(err):
 		return err
 	default:
 		return errTool

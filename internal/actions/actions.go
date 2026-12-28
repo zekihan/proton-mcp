@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 
+	"github.com/zekihan/proton-mcp/internal/document"
 	"github.com/zekihan/proton-mcp/internal/mail"
 	"github.com/zekihan/proton-mcp/internal/store"
 )
@@ -45,6 +46,7 @@ var (
 type Service struct {
 	DB           *sqlx.DB
 	Bridge       *mail.Bridge
+	Documents    *document.Reader
 	Telegram     *Telegram
 	Delay        time.Duration
 	TTL          time.Duration

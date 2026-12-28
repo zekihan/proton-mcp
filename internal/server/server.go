@@ -11,6 +11,7 @@ import (
 
 	"github.com/zekihan/proton-mcp/internal/actions"
 	"github.com/zekihan/proton-mcp/internal/auth"
+	"github.com/zekihan/proton-mcp/internal/limits"
 	"github.com/zekihan/proton-mcp/internal/mail"
 )
 
@@ -87,7 +88,8 @@ func (server *Server) review(w http.ResponseWriter, r *http.Request) {
 		Cancellable: action.RunAt != nil,
 	}
 	if len(snapshot.Raw) > 0 {
-		message, err := mail.Inspect(snapshot.Raw, 0)
+		message, err := limits.BySize(r.Context(), int64(len(snapshot.Raw)),
+			func(context.Context) (mail.Message, error) { return mail.Inspect(snapshot.Raw) })
 		if err != nil {
 			writeError(w, err)
 
