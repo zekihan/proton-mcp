@@ -16,7 +16,7 @@ require (
 	github.com/oauth2-proxy/mockoidc v0.0.0-20261103160011-e06ed0b7cb7f
 	github.com/sethvargo/go-envconfig/v2 v2.0.0
 	github.com/tetratelabs/wazero v1.12.0
-	github.com/zekihan/go-commons v1.6.0
+	github.com/zekihan/go-commons v1.6.1
 	golang.org/x/image v0.49.0
 	golang.org/x/net v0.65.0
 	golang.org/x/oauth2 v0.38.0
