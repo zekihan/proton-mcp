@@ -135,6 +135,7 @@ func New(ctx context.Context, cfg *Config, db *sqlx.DB) (*Service, error) {
 			oidc.ES256, oidc.ES384, oidc.ES512,
 			oidc.PS256, oidc.PS384, oidc.PS512,
 			oidc.EdDSA,
+			oidc.MLDSA44, oidc.MLDSA65, oidc.MLDSA87,
 		},
 		Now:                        func() time.Time { return service.now() },
 		SkipClientIDCheck:          false,
