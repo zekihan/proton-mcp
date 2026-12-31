@@ -48,6 +48,9 @@ func TestReadChoosesVersion(t *testing.T) {
 		"asked for text": {"Open in a browser", receipt, formatPlain, "Open in", formatPlain, formatHTML},
 		"asked for HTML": {"Example Video charged 1", receipt, formatHTML, "289,90", formatHTML, formatPlain},
 		"no text":        {" ", receipt, formatPlain, "289,90", formatHTML, ""},
+		"equal default":  {"Paid", "<p>Paid</p>", "", "Paid", formatPlain, formatHTML},
+		"equal plain":    {"Paid", "<p>Paid</p>", formatPlain, "Paid", formatPlain, formatHTML},
+		"equal HTML":     {"Paid", "<p>Paid</p>", formatHTML, "Paid", formatHTML, formatPlain},
 	} {
 		t.Run(name, func(t *testing.T) {
 			msg, err := Read(alternatives(tt.plain, tt.html), ReadOptions{Format: tt.format})
@@ -61,6 +64,33 @@ func TestReadChoosesVersion(t *testing.T) {
 	_, err := Read(alternatives("a", "b"), ReadOptions{Format: "markdown"})
 	if !errors.Is(err, ErrInput) {
 		t.Errorf("error = %v, want %v", err, ErrInput)
+	}
+}
+
+func TestReadDistinguishesAlternativesFromMixedParts(t *testing.T) {
+	raw := []byte("Content-Type: multipart/mixed; boundary=m\n\n--m\n" +
+		string(alternatives("Paid", "<p>Paid</p>")) + "\n--m--\n")
+	msg, err := Read(raw, ReadOptions{})
+	if err != nil || msg.Format != formatPlain || msg.OtherFormat != formatHTML {
+		t.Errorf("nested alternatives: formats %q, %q, error %v", msg.Format, msg.OtherFormat, err)
+	}
+	inspected, err := Inspect(raw)
+	if err != nil || inspected.Body != "Paid" || inspected.HTMLBody != "" {
+		t.Errorf("expected one copy of the text in the preview, error %v", err)
+	}
+
+	mixed := strings.Replace(string(alternatives("Part one", "<p>Part two</p>")),
+		"multipart/alternative", "multipart/mixed", 1)
+	msg, err = Read([]byte(mixed), ReadOptions{})
+	if err != nil || msg.OtherFormat != "" || msg.Body != "Part one\n\nPart two" {
+		t.Errorf("expected one version with both mixed parts, error %v", err)
+	}
+
+	invitation := "Content-Type: multipart/alternative; boundary=invite\n\n--invite\n" + mixed +
+		"\n--invite\nContent-Type: text/calendar; method=REQUEST\n\nBEGIN:VCALENDAR\nEND:VCALENDAR\n--invite--\n"
+	msg, err = Read([]byte(invitation), ReadOptions{})
+	if err != nil || msg.OtherFormat != "" || msg.Body != "Part one\n\nPart two" {
+		t.Errorf("expected one readable version alongside the calendar, error %v", err)
 	}
 }
 

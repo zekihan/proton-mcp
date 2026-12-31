@@ -79,11 +79,17 @@ var errTestRPC = errors.New("test MCP call failed")
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
+
+	return newFixtureWithIMAP(t, nil)
+}
+
+func newFixtureWithIMAP(t *testing.T, configure func(*imapserver.Options)) *fixture {
+	t.Helper()
 	fx := &fixture{
 		delivered: make(chan []byte, 16), notifications: make(chan string, 32),
 		dbPath: filepath.Join(t.TempDir(), "proton-mcp.db"),
 	}
-	fx.startMail(t)
+	fx.startMail(t, configure)
 	idp, err := mockidp.Start(t.Context())
 	requireNoError(t, err)
 	t.Cleanup(func() { requireNoError(t, idp.Close()) })
@@ -139,7 +145,7 @@ func (fx *fixture) reopen(t *testing.T) {
 	fx.handler = New(fx.service, identity, mcp.NewHandler(fx.service, "test"))
 }
 
-func (fx *fixture) startMail(t *testing.T) {
+func (fx *fixture) startMail(t *testing.T, configure func(*imapserver.Options)) {
 	t.Helper()
 	serverTLS, clientTLS, caPath := mailTLS(t)
 	fx.caPath = caPath
@@ -149,7 +155,7 @@ func (fx *fixture) startMail(t *testing.T) {
 	}
 	memory := imapmemserver.New()
 	memory.AddUser(fx.user)
-	imapServer := imapserver.New(&imapserver.Options{
+	options := &imapserver.Options{
 		NewSession: func(_ *imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
 			fx.imapProbes.Add(1)
 			session, ok := memory.NewSession().(imapserver.SessionIMAP4rev2)
@@ -167,7 +173,11 @@ func (fx *fixture) startMail(t *testing.T) {
 			imap.CapIMAP4rev1: {}, imap.CapIMAP4rev2: {}, imap.CapSpecialUse: {},
 		},
 		Logger: quietIMAP{},
-	})
+	}
+	if configure != nil {
+		configure(options)
+	}
+	imapServer := imapserver.New(options)
 	imapListener := listen(t)
 	go func() { _ = imapServer.Serve(imapListener) }()
 	t.Cleanup(func() { _ = imapServer.Close() })

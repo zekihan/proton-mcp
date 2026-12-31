@@ -66,8 +66,10 @@ func (telegram *Telegram) enqueue(ctx context.Context, tx *sqlx.Tx, row *record)
 
 	_, err = tx.ExecContext(
 		ctx,
-		"INSERT INTO telegram_outbox(text) VALUES (?)",
+		"INSERT INTO telegram_outbox(text,action_id,action_status) VALUES (?,?,?)",
 		text,
+		row.ID,
+		row.Status,
 	)
 	if err != nil {
 		return fmt.Errorf("enqueue Telegram notification: %w", err)
@@ -96,8 +98,12 @@ func (telegram *Telegram) deliver(ctx context.Context, db *sqlx.DB) error {
 		text string
 	)
 
-	err := db.QueryRowxContext(ctx, `SELECT id,text FROM telegram_outbox
-		WHERE try_after<=? ORDER BY id LIMIT 1`, time.Now().UnixNano()).Scan(&id, &text)
+	now := time.Now().UnixNano()
+	err := db.QueryRowxContext(ctx, `SELECT id,text FROM telegram_outbox AS notice
+		WHERE try_after<=? AND (action_status IS NULL OR action_status IN ('sent','failed') OR EXISTS (
+			SELECT 1 FROM actions WHERE id=notice.action_id AND status=notice.action_status
+			AND execution_started=0 AND (status='approved_queued' OR expires_at>?)
+		)) ORDER BY id LIMIT 1`, now, now).Scan(&id, &text)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -106,12 +112,13 @@ func (telegram *Telegram) deliver(ctx context.Context, db *sqlx.DB) error {
 		return fmt.Errorf("read Telegram outbox: %w", err)
 	}
 
+	// A transition during the HTTP request can replace the reminder and reuse its row ID.
 	if telegram.send(ctx, text) {
-		_, err = db.ExecContext(ctx, "DELETE FROM telegram_outbox WHERE id=?", id)
+		_, err = db.ExecContext(ctx, "DELETE FROM telegram_outbox WHERE id=? AND text=?", id, text)
 	} else {
 		slog.WarnContext(ctx, "Telegram notification could not be delivered")
-		_, err = db.ExecContext(ctx, "UPDATE telegram_outbox SET try_after=? WHERE id=?",
-			time.Now().Add(telegramRetry).UnixNano(), id)
+		_, err = db.ExecContext(ctx, "UPDATE telegram_outbox SET try_after=? WHERE id=? AND text=?",
+			time.Now().Add(telegramRetry).UnixNano(), id, text)
 	}
 
 	if err != nil {

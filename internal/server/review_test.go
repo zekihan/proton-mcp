@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -361,5 +362,155 @@ func TestRecoveryRestoresLegacyStallDeadlineFromAudit(t *testing.T) {
 	)
 	if deadline != stalledAt+fx.service.TTL.Nanoseconds() {
 		t.Fatal("recovery reset an existing stall's original deadline")
+	}
+}
+
+func (fx *fixture) interruptFinalization(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
+	db := fx.service.DB
+	_, err := db.ExecContext(ctx, `CREATE TEMP TRIGGER fail_result BEFORE INSERT ON audit
+		WHEN json_extract(NEW.event, '$.status') IN ('sent','failed')
+		BEGIN SELECT RAISE(ABORT,'temporary audit failure'); END`)
+	requireNoError(t, err)
+	for range 2 {
+		err = fx.service.Tick(ctx)
+		if err == nil || !strings.Contains(err.Error(), "temporary audit failure") {
+			t.Fatalf("expected a rolled back finalization, got %v", err)
+		}
+	}
+	_, err = db.ExecContext(ctx, "DROP TRIGGER fail_result")
+	requireNoError(t, err)
+}
+
+func TestRetryFinalization(t *testing.T) {
+	for _, outcome := range []string{actions.Sent, actions.Failed, actions.Cancelled} {
+		t.Run(outcome, func(t *testing.T) {
+			fx := newFixture(t)
+			draft := testDraft(t, fx, "Record the outcome once")
+			action := fx.requestSend(t, draft.UID)
+			fx.tick(t)
+			fx.approve(t, action.ID, fx.ownerCookie(t, ""))
+			fx.tick(t)
+			fx.due(t, action.ID)
+			if outcome != actions.Sent {
+				// Connection setup fails before the cancellation boundary.
+				fx.service.Bridge.SMTPAddr = ""
+			}
+
+			ctx := t.Context()
+			db := fx.service.DB
+			fx.interruptFinalization(t)
+			if outcome == actions.Cancelled {
+				requireNoError(t, fx.service.Decide(ctx, action.ID, "cancel", ""))
+			}
+			for range 3 {
+				fx.tick(t)
+			}
+
+			got, err := fx.service.Get(ctx, action.ID)
+			requireNoError(t, err)
+			if got.Status != outcome ||
+				(outcome == actions.Failed && got.Detail != "SMTP submission failed.") {
+				t.Errorf("after recovery got %s (%s), want %s", got.Status, got.Detail, outcome)
+			}
+			var claims, results int
+			requireNoError(t, db.QueryRowxContext(ctx, `SELECT
+				count(*) FILTER (WHERE json_extract(event,'$.status')='execution_claimed'),
+				count(*) FILTER (WHERE json_extract(event,'$.status') IN ('sent','failed','cancelled'))
+				FROM audit WHERE json_extract(event,'$.id')=? AND json_extract(event,'$.action')='send_draft'`,
+				action.ID).Scan(&claims, &results))
+			if claims != 1 || results != 1 {
+				t.Errorf("claims = %d, terminal transitions = %d, want one each", claims, results)
+			}
+			if outcome == actions.Sent {
+				if len(fx.delivered) != 1 {
+					t.Errorf("mock received %d messages, want one", len(fx.delivered))
+				}
+				fx.assertNotifications(t, "Approval requested", "Approved, sending at", "Sent.")
+			} else {
+				fx.assertNoDelivery(t)
+			}
+		})
+	}
+}
+
+func TestExpiredReminderIsNotRetried(t *testing.T) {
+	fx := newFixture(t)
+	draft := testDraft(t, fx, "Expire a delayed reminder")
+	action := fx.requestSend(t, draft.UID)
+	fx.approve(t, action.ID, fx.ownerCookie(t, ""))
+	fx.due(t, action.ID)
+	fx.reopen(t)
+	fx.assertStatus(t, action.ID, actions.Stalled)
+
+	// The fixture rejects unknown paths. Leave the notice waiting for a retry.
+	endpoint := fx.service.Telegram.APIURL
+	fx.service.Telegram.APIURL += "/unavailable"
+	fx.tick(t)
+	fx.service.Telegram.APIURL = endpoint
+	var delayed int
+	requireNoError(t, fx.service.DB.GetContext(t.Context(), &delayed,
+		"SELECT count(*) FROM telegram_outbox WHERE try_after>0"))
+	if delayed != 1 {
+		t.Fatalf("delayed reminders = %d, want one", delayed)
+	}
+
+	_, err := fx.service.DB.ExecContext(
+		t.Context(),
+		"UPDATE actions SET expires_at=0 WHERE id=?",
+		action.ID,
+	)
+	requireNoError(t, err)
+	fx.assertStatus(t, action.ID, actions.Expired)
+	var remaining int
+	requireNoError(
+		t,
+		fx.service.DB.GetContext(t.Context(), &remaining, "SELECT count(*) FROM telegram_outbox"),
+	)
+	if remaining != 0 {
+		t.Errorf("expired action left %d outstanding reminders", remaining)
+	}
+	_, err = fx.service.DB.ExecContext(t.Context(), "UPDATE telegram_outbox SET try_after=0")
+	requireNoError(t, err)
+	fx.tick(t)
+	if len(fx.notifications) != 0 {
+		t.Error("retried an obsolete reminder")
+	}
+	fx.assertNoDelivery(t)
+}
+
+func TestReminderReplacedDuringDelivery(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			fx := newFixture(t)
+			draft := testDraft(t, fx, "Change state while delivering")
+			action := fx.requestSend(t, draft.UID)
+			cookie := fx.ownerCookie(t, "")
+			gate := newCallGate(t)
+			slow := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					gate.block()
+					w.WriteHeader(status)
+					_, _ = w.Write([]byte(`{"ok":true}`))
+				}),
+			)
+			t.Cleanup(slow.Close)
+			defer gate.open()
+
+			endpoint := fx.service.Telegram.APIURL
+			fx.service.Telegram.APIURL = slow.URL
+			finish := fx.startTick(t)
+			gate.wait(t)
+			fx.approve(t, action.ID, cookie)
+			gate.open()
+			requireNoError(t, <-finish)
+
+			// Finishing the old HTTP call must neither delete nor delay the new reminder.
+			fx.service.Telegram.APIURL = endpoint
+			fx.tick(t)
+			fx.assertNotifications(t, "Approved, sending at")
+			fx.assertNoDelivery(t)
+		})
 	}
 }

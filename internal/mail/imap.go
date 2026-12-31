@@ -3,6 +3,7 @@ package mail
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"slices"
 	"strings"
@@ -503,20 +504,34 @@ func (bridge *Bridge) Move(ctx context.Context, folder string, uids []uint32, to
 			return ErrUnsafe
 		}
 
-		_, err = client.Copy(set, to).Wait()
-		if err != nil {
-			return ErrBridge
+		copied, copyErr := client.Copy(set, to).Wait()
+		if copyErr != nil {
+			return writeFailure(copyErr, ErrMoveUnknown)
 		}
 
-		return expunge(client, set)
+		if expunge(client, set, slices.Equal(copied.SourceUIDs, set)) != nil {
+			return ErrMoveCopied
+		}
+
+		return nil
 	}
 
 	_, err = client.Move(set, to).Wait()
 	if err != nil {
-		return ErrBridge
+		return writeFailure(err, ErrMoveUnknown)
 	}
 
 	return nil
+}
+
+// A lost response leaves the outcome of a write unknown.
+func writeFailure(err, unknown error) error {
+	reply, ok := errors.AsType[*imap.Error](err)
+	if ok && (reply.Type == imap.StatusResponseTypeNo || reply.Type == imap.StatusResponseTypeBad) {
+		return ErrBridge
+	}
+
+	return unknown
 }
 
 func (bridge *Bridge) Trash(ctx context.Context) (string, error) {
@@ -602,18 +617,24 @@ func (bridge *Bridge) Expunge(ctx context.Context, folder string, validity uint3
 		}
 	}
 
-	return expunge(client, set)
+	return expunge(client, set, false)
 }
 
-func expunge(client *imapclient.Client, set imap.UIDSet) error {
-	if client.Store(set, &imap.StoreFlags{
+func expunge(client *imapclient.Client, set imap.UIDSet, retryFlags bool) error {
+	flags := &imap.StoreFlags{
 		Op: imap.StoreFlagsAdd, Silent: true,
 		Flags: []imap.Flag{imap.FlagDeleted},
-	}, nil).Close() != nil {
-		return ErrBridge
 	}
 
-	if client.UIDExpunge(set).Close() != nil {
+	err := client.Store(set, flags, nil).Close()
+	// After COPYUID confirms the exact set, retry a refused flag update once on
+	// this same selection. Never replay COPY or an uncertain EXPUNGE.
+	reply, ok := errors.AsType[*imap.Error](err)
+	if retryFlags && ok && reply.Type == imap.StatusResponseTypeNo {
+		err = client.Store(set, flags, nil).Close()
+	}
+
+	if err != nil || client.UIDExpunge(set).Close() != nil {
 		return ErrBridge
 	}
 
@@ -656,6 +677,7 @@ func (bridge *Bridge) appendMessage(ctx context.Context, folder string, raw []by
 	defer closeBridge()
 
 	opts := new(imap.AppendOptions)
+	unknown := ErrBridge
 
 	if draft {
 		if !client.Caps().Has(imap.CapUIDPlus) {
@@ -663,26 +685,28 @@ func (bridge *Bridge) appendMessage(ctx context.Context, folder string, raw []by
 		}
 
 		opts.Flags = []imap.Flag{imap.FlagDraft}
+		unknown = ErrDraftUnknown
 	}
 
 	cmd := client.Append(folder, int64(len(raw)), opts)
 	_, err = bytes.NewReader(raw).WriteTo(cmd)
+	closeErr := cmd.Close()
 	if err != nil {
-		return loc, ErrBridge
+		return loc, writeFailure(err, unknown)
 	}
 
-	if cmd.Close() != nil {
-		return loc, ErrBridge
+	if closeErr != nil {
+		return loc, writeFailure(closeErr, unknown)
 	}
 
 	data, err := cmd.Wait()
 	if err != nil {
-		return loc, ErrBridge
+		return loc, writeFailure(err, unknown)
 	}
 
 	loc.Validity, loc.UID = data.UIDValidity, uint32(data.UID)
 	if draft && (loc.Validity == 0 || loc.UID == 0) {
-		return loc, ErrUnsafe
+		return loc, ErrDraftUntracked
 	}
 
 	return loc, nil

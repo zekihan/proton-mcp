@@ -52,6 +52,8 @@ type Service struct {
 	TTL          time.Duration
 	MaxBody      int
 	draftMu      sync.Mutex
+	finalizeMu   sync.Mutex
+	unfinished   []finalization
 	SaveSentCopy bool
 	PublicURL    string
 }

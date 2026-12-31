@@ -118,6 +118,7 @@ func (svc *Service) Run(ctx context.Context) {
 }
 
 func (svc *Service) Tick(ctx context.Context) error {
+	finalizeErr := svc.retryFinalizations(ctx)
 	now := time.Now().UnixNano()
 	for _, status := range []string{Pending, Stalled} {
 		err := svc.reconcile(ctx, status, mutation{
@@ -141,10 +142,10 @@ func (svc *Service) Tick(ctx context.Context) error {
 	}
 
 	if svc.Telegram != nil {
-		return svc.Telegram.deliver(ctx, svc.DB)
+		return errors.Join(finalizeErr, svc.Telegram.deliver(ctx, svc.DB))
 	}
 
-	return nil
+	return finalizeErr
 }
 
 func (svc *Service) runAction(ctx context.Context, id string, dueAt int64) error {
@@ -181,17 +182,75 @@ func (svc *Service) runAction(ctx context.Context, id string, dueAt int64) error
 	finalizeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeTimeout)
 	defer cancel()
 
-	err = svc.transition(finalizeCtx, &row, mutation{
-		status: status, detail: detail, condition: "claimed=1",
-	})
+	result := finalization{
+		id: id, digest: row.Digest, runAt: row.RunAt, status: status, detail: detail,
+	}
+	err = svc.finalize(finalizeCtx, &row, result)
 	if errors.Is(err, ErrConflict) {
 		current, readErr := svc.get(finalizeCtx, id)
 		if readErr == nil && current.Status == Cancelled {
 			return nil
 		}
+	} else if err != nil {
+		svc.finalizeMu.Lock()
+		svc.unfinished = append(svc.unfinished, result)
+		svc.finalizeMu.Unlock()
 	}
 
 	return err
+}
+
+// Retain only the claim identity and outcome. A retry reloads the snapshot for
+// the audit and notification, without executing any mailbox operation.
+type finalization struct {
+	id     string
+	digest string
+	runAt  int64
+	status string
+	detail string
+}
+
+func (svc *Service) finalize(ctx context.Context, row *record, result finalization) error {
+	return svc.transition(ctx, row, mutation{
+		status: result.status, detail: result.detail, condition: "claimed=1",
+	})
+}
+
+func (svc *Service) retryFinalizations(ctx context.Context) error {
+	svc.finalizeMu.Lock()
+	defer svc.finalizeMu.Unlock()
+	if len(svc.unfinished) == 0 {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, finalizeTimeout)
+	defer cancel()
+
+	var (
+		failed  []finalization
+		lastErr error
+	)
+	for _, result := range svc.unfinished {
+		row, err := svc.get(ctx, result.id)
+		if errors.Is(err, mail.ErrNotFound) {
+			continue
+		}
+		if err == nil {
+			if row.Status != Queued || !row.Claimed || row.Digest != result.digest ||
+				row.RunAt != result.runAt {
+				continue
+			}
+
+			err = svc.finalize(ctx, &row, result)
+		}
+		if err != nil && !errors.Is(err, ErrConflict) {
+			failed = append(failed, result)
+			lastErr = err
+		}
+	}
+	svc.unfinished = failed
+
+	return lastErr
 }
 
 func (svc *Service) execute(ctx context.Context, row *record, snapshot *Snapshot) (string, string) {

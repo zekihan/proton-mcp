@@ -499,9 +499,10 @@ func TestRestartStallsOverdueAndNeverReplaysClaimed(t *testing.T) {
 	for range 8 {
 		fx.tick(t)
 	}
-	fx.assertNotifications(t, "Approval requested", "Approval requested", "Approval requested",
-		"Approved, sending at", "Approved, sending at", "Approved, sending at",
-		"Action failed", "Action stalled")
+	fx.assertNotifications(t, "Approved, sending at", "Action failed", "Action stalled")
+	if len(fx.notifications) != 0 {
+		t.Fatal("restart delivered obsolete reminders")
+	}
 	fx.assertNoDelivery(t)
 	fx.approve(t, action.ID, cookie)
 	queued, err := fx.service.Get(t.Context(), action.ID)

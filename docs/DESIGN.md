@@ -68,10 +68,15 @@ Ungated:
 - read_linked_picture(folder, uid, number)  downloads one picture the mail links to
 - mark_messages(folder, uids[], read bool), up to 100 UIDs
 - move_messages(folder, uids[], to_folder)  (incl. Trash; discard_draft == move to Trash), up to 100 UIDs
+  Without MOVE, the service copies once and removes only the selected UIDs. When COPYUID
+  confirms the exact set, it retries an explicitly refused flag update once on the same
+  selection. A lost reply or failed cleanup calls for checking both folders before another move.
 - save_draft(to[], cc[], subject, body_text, in_reply_to_folder?, in_reply_to_uid?, replace_draft_uid?)
   -> APPEND to Drafts with \Draft; sets In-Reply-To/References when replying.
   When replace_draft_uid is given AND that UID is recorded in the DB as created by this server,
   the old copy is expunged (UID EXPUNGE) without approval; otherwise refuse to expunge.
+  If the APPEND reply is lost or lacks a usable APPENDUID, leave the old draft alone,
+  claim no new UID and tell the caller to check Drafts before saving again.
   No attachments in v1.
 - cancel_send(action_id)  cancel a queued or pending action
 - get_action(action_id)   status: pending|approved_queued|cancelled|rejected|expired|stalled|sent|failed|done
@@ -157,11 +162,17 @@ On startup, overdue queued actions that have not started execution are marked
 stalled. Telegram sends a link to /approve/{id} for reconfirmation. The action
 expires after APPROVAL_TTL from the stall. Re-approval queues it with a fresh
 SEND_DELAY. Interrupted execution is marked failed and never replayed.
+If writing the outcome to SQLite fails, later ticks retry only the database transition for
+the same claim. The scheduler retains the outcome in memory until it is recorded or the
+claim changes. A restart follows the recovery rules above.
 Sending: SMTP via Bridge with the snapshot bytes exactly. After SMTP accepts, expunge the
 draft (send_draft only). Do NOT append to Sent (Proton files it); make this behavior a flag
 SAVE_SENT_COPY default false.
 Telegram messages: approval request, queued ("sending at HH:MM", cancel link), sent, failed,
 stalled. Never include message bodies in Telegram; subject + recipients only.
+Pending, queued and stalled reminders expire with their action state. Starting execution
+also retires the queued reminder. A delivery retry must still match the current state and
+approval deadline.
 No rate limits. Any recipient allowed (approval is the check).
 
 ## Audit
