@@ -363,3 +363,73 @@ func TestRecoveryRestoresLegacyStallDeadlineFromAudit(t *testing.T) {
 		t.Fatal("recovery reset an existing stall's original deadline")
 	}
 }
+
+func (fx *fixture) interruptFinalization(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
+	db := fx.service.DB
+	_, err := db.ExecContext(ctx, `CREATE TEMP TRIGGER fail_result BEFORE INSERT ON audit
+		WHEN json_extract(NEW.event, '$.status') IN ('sent','failed')
+		BEGIN SELECT RAISE(ABORT,'temporary audit failure'); END`)
+	requireNoError(t, err)
+	for range 2 {
+		err = fx.service.Tick(ctx)
+		if err == nil || !strings.Contains(err.Error(), "temporary audit failure") {
+			t.Fatalf("expected a rolled back finalization, got %v", err)
+		}
+	}
+	_, err = db.ExecContext(ctx, "DROP TRIGGER fail_result")
+	requireNoError(t, err)
+}
+
+func TestRetryFinalization(t *testing.T) {
+	for _, outcome := range []string{actions.Sent, actions.Failed, actions.Cancelled} {
+		t.Run(outcome, func(t *testing.T) {
+			fx := newFixture(t)
+			draft := testDraft(t, fx, "Record the outcome once")
+			action := fx.requestSend(t, draft.UID)
+			fx.tick(t)
+			fx.approve(t, action.ID, fx.ownerCookie(t, ""))
+			fx.tick(t)
+			fx.due(t, action.ID)
+			if outcome != actions.Sent {
+				// Connection setup fails before the cancellation boundary.
+				fx.service.Bridge.SMTPAddr = ""
+			}
+
+			ctx := t.Context()
+			db := fx.service.DB
+			fx.interruptFinalization(t)
+			if outcome == actions.Cancelled {
+				requireNoError(t, fx.service.Decide(ctx, action.ID, "cancel", ""))
+			}
+			for range 3 {
+				fx.tick(t)
+			}
+
+			got, err := fx.service.Get(ctx, action.ID)
+			requireNoError(t, err)
+			if got.Status != outcome ||
+				(outcome == actions.Failed && got.Detail != "SMTP submission failed.") {
+				t.Errorf("after recovery got %s (%s), want %s", got.Status, got.Detail, outcome)
+			}
+			var claims, results int
+			requireNoError(t, db.QueryRowxContext(ctx, `SELECT
+				count(*) FILTER (WHERE json_extract(event,'$.status')='execution_claimed'),
+				count(*) FILTER (WHERE json_extract(event,'$.status') IN ('sent','failed','cancelled'))
+				FROM audit WHERE json_extract(event,'$.id')=? AND json_extract(event,'$.action')='send_draft'`,
+				action.ID).Scan(&claims, &results))
+			if claims != 1 || results != 1 {
+				t.Errorf("claims = %d, terminal transitions = %d, want one each", claims, results)
+			}
+			if outcome == actions.Sent {
+				if len(fx.delivered) != 1 {
+					t.Errorf("mock received %d messages, want one", len(fx.delivered))
+				}
+				fx.assertNotifications(t, "Approval requested", "Approved, sending at", "Sent.")
+			} else {
+				fx.assertNoDelivery(t)
+			}
+		})
+	}
+}

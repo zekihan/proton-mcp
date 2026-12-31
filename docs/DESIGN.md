@@ -162,6 +162,9 @@ On startup, overdue queued actions that have not started execution are marked
 stalled. Telegram sends a link to /approve/{id} for reconfirmation. The action
 expires after APPROVAL_TTL from the stall. Re-approval queues it with a fresh
 SEND_DELAY. Interrupted execution is marked failed and never replayed.
+If writing the outcome to SQLite fails, later ticks retry only the database transition for
+the same claim. The scheduler retains the outcome in memory until it is recorded or the
+claim changes. A restart follows the recovery rules above.
 Sending: SMTP via Bridge with the snapshot bytes exactly. After SMTP accepts, expunge the
 draft (send_draft only). Do NOT append to Sent (Proton files it); make this behavior a flag
 SAVE_SENT_COPY default false.
