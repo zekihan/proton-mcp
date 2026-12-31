@@ -677,6 +677,7 @@ func (bridge *Bridge) appendMessage(ctx context.Context, folder string, raw []by
 	defer closeBridge()
 
 	opts := new(imap.AppendOptions)
+	unknown := ErrBridge
 
 	if draft {
 		if !client.Caps().Has(imap.CapUIDPlus) {
@@ -684,26 +685,28 @@ func (bridge *Bridge) appendMessage(ctx context.Context, folder string, raw []by
 		}
 
 		opts.Flags = []imap.Flag{imap.FlagDraft}
+		unknown = ErrDraftUnknown
 	}
 
 	cmd := client.Append(folder, int64(len(raw)), opts)
 	_, err = bytes.NewReader(raw).WriteTo(cmd)
+	closeErr := cmd.Close()
 	if err != nil {
-		return loc, ErrBridge
+		return loc, writeFailure(err, unknown)
 	}
 
-	if cmd.Close() != nil {
-		return loc, ErrBridge
+	if closeErr != nil {
+		return loc, writeFailure(closeErr, unknown)
 	}
 
 	data, err := cmd.Wait()
 	if err != nil {
-		return loc, ErrBridge
+		return loc, writeFailure(err, unknown)
 	}
 
 	loc.Validity, loc.UID = data.UIDValidity, uint32(data.UID)
 	if draft && (loc.Validity == 0 || loc.UID == 0) {
-		return loc, ErrUnsafe
+		return loc, ErrDraftUntracked
 	}
 
 	return loc, nil

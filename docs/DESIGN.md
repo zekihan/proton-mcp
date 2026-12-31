@@ -75,6 +75,8 @@ Ungated:
   -> APPEND to Drafts with \Draft; sets In-Reply-To/References when replying.
   When replace_draft_uid is given AND that UID is recorded in the DB as created by this server,
   the old copy is expunged (UID EXPUNGE) without approval; otherwise refuse to expunge.
+  If the APPEND reply is lost or lacks a usable APPENDUID, leave the old draft alone,
+  claim no new UID and tell the caller to check Drafts before saving again.
   No attachments in v1.
 - cancel_send(action_id)  cancel a queued or pending action
 - get_action(action_id)   status: pending|approved_queued|cancelled|rejected|expired|stalled|sent|failed|done

@@ -16,6 +16,9 @@ import (
 type imapFaults struct {
 	rejectStores int32
 	loseReply    string
+	rejectAppend bool
+	omitUID      bool
+	appends      atomic.Int32
 	copies       atomic.Int32
 	stores       atomic.Int32
 	expunges     atomic.Int32
@@ -40,6 +43,29 @@ type faultSession struct {
 
 	faults *imapFaults
 	conn   *imapserver.Conn
+}
+
+func (session *faultSession) Append(folder string, literal imap.LiteralReader,
+	options *imap.AppendOptions,
+) (*imap.AppendData, error) {
+	// The first draft is saved normally. Interrupt the replacement.
+	attempt := session.faults.appends.Add(1)
+	if attempt == 2 && session.faults.rejectAppend {
+		return nil, &imap.Error{Type: imap.StatusResponseTypeNo, Text: "draft refused"}
+	}
+	data, err := session.Session.Append(folder, literal, options)
+	if err != nil {
+		return nil, fmt.Errorf("fixture append: %w", err)
+	}
+	if attempt == 2 {
+		if session.faults.omitUID {
+			return nil, nil //nolint:nilnil // IMAP OK without APPENDUID has no response data.
+		}
+
+		return data, session.finish("APPEND", nil)
+	}
+
+	return data, nil
 }
 
 func (session *faultSession) Copy(set imap.NumSet, dest string) (*imap.CopyData, error) {
@@ -129,6 +155,48 @@ func TestMoveAfterCopy(t *testing.T) {
 			}
 			_, _, err = fx.service.Bridge.Raw(t.Context(), inbox, other)
 			requireNoError(t, err)
+		})
+	}
+}
+
+func TestSaveDraftUncertainAppend(t *testing.T) {
+	for name, tt := range map[string]struct {
+		faults    *imapFaults
+		wantError string
+		count     int
+	}{
+		"lost reply":        {&imapFaults{loseReply: "APPEND"}, "may have been saved", 2},
+		"missing APPENDUID": {&imapFaults{omitUID: true}, "saved without a confirmed UID", 2},
+		"rejection":         {&imapFaults{rejectAppend: true}, mail.ErrBridge.Error(), 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := newFixtureWithIMAP(t, tt.faults.configure)
+			old := testDraft(t, fx, "Original")
+			args := fmt.Sprintf(
+				`{"to":["recipient@example.com"],"subject":"New","body_text":"Example","replace_draft_uid":%d}`,
+				old.UID,
+			)
+			err := fx.tool(t, "save_draft", args, nil)
+			if err == nil || !strings.Contains(err.Error(), tt.wantError) ||
+				(strings.Contains(err.Error(), "Check Drafts") != (tt.count == 2)) {
+				t.Errorf("expected %q, got %v", tt.wantError, err)
+			}
+			if tt.faults.appends.Load() != 2 || tt.faults.expunges.Load() != 0 {
+				t.Fatal("an unconfirmed replacement was repeated or the original was removed")
+			}
+			page, err := fx.service.Bridge.List(t.Context(), drafts, 0, 0, false, mail.Query{})
+			requireNoError(t, err)
+			if len(page.Messages) != tt.count {
+				t.Errorf("got %d drafts, want %d", len(page.Messages), tt.count)
+			}
+			var tracked []uint32
+			requireNoError(
+				t,
+				fx.service.DB.SelectContext(t.Context(), &tracked, "SELECT uid FROM drafts"),
+			)
+			if len(tracked) != 1 || tracked[0] != old.UID {
+				t.Fatal("draft ownership changed without APPENDUID")
+			}
 		})
 	}
 }

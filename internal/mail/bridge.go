@@ -33,6 +33,10 @@ var (
 	ErrMoveCopied = errors.New(
 		"messages were copied but source removal could not be confirmed. Check both folders before repeating the move",
 	)
+	ErrDraftUnknown   = errors.New("draft may have been saved. Check Drafts before saving again")
+	ErrDraftUntracked = errors.New(
+		"draft was saved without a confirmed UID. Check Drafts before saving again",
+	)
 
 	ErrNoAttachment = errors.New("the message has no attachment or picture with this number")
 	ErrFileSize     = errors.New("the file is larger than 20 MB")

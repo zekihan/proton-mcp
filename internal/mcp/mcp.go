@@ -348,6 +348,7 @@ func publicError(err error) error {
 	case errors.Is(err, mail.ErrInput), errors.Is(err, mail.ErrNotFound),
 		errors.Is(err, mail.ErrTooLarge), errors.Is(err, mail.ErrUnsafe),
 		errors.Is(err, mail.ErrMoveUnknown), errors.Is(err, mail.ErrMoveCopied),
+		errors.Is(err, mail.ErrDraftUnknown), errors.Is(err, mail.ErrDraftUntracked),
 		errors.Is(err, mail.ErrBridge), errors.Is(err, mail.ErrUIDLimit),
 		errors.Is(err, actions.ErrConflict), errors.Is(err, actions.ErrTooLate):
 		return err
