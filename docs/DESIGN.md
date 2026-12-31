@@ -68,6 +68,9 @@ Ungated:
 - read_linked_picture(folder, uid, number)  downloads one picture the mail links to
 - mark_messages(folder, uids[], read bool), up to 100 UIDs
 - move_messages(folder, uids[], to_folder)  (incl. Trash; discard_draft == move to Trash), up to 100 UIDs
+  Without MOVE, the service copies once and removes only the selected UIDs. When COPYUID
+  confirms the exact set, it retries an explicitly refused flag update once on the same
+  selection. A lost reply or failed cleanup calls for checking both folders before another move.
 - save_draft(to[], cc[], subject, body_text, in_reply_to_folder?, in_reply_to_uid?, replace_draft_uid?)
   -> APPEND to Drafts with \Draft; sets In-Reply-To/References when replying.
   When replace_draft_uid is given AND that UID is recorded in the DB as created by this server,

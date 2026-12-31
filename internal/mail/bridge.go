@@ -27,6 +27,13 @@ var (
 	ErrInput    = errors.New("invalid mail arguments")
 	ErrTooLarge = errors.New("message exceeds the supported size")
 
+	ErrMoveUnknown = errors.New(
+		"move could not be confirmed. Check both folders before repeating the move",
+	)
+	ErrMoveCopied = errors.New(
+		"messages were copied but source removal could not be confirmed. Check both folders before repeating the move",
+	)
+
 	ErrNoAttachment = errors.New("the message has no attachment or picture with this number")
 	ErrFileSize     = errors.New("the file is larger than 20 MB")
 )
