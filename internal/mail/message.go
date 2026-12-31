@@ -82,7 +82,7 @@ type Envelope struct {
 }
 
 // Inspect returns a whole message for the approval page and for forwarding. Body is the
-// plain-text version when there is one, and HTMLBody then holds the HTML version.
+// plain-text version when there is one. HTMLBody holds any distinct HTML text.
 func Inspect(raw []byte) (Message, error) {
 	found, err := parseMessage(raw, 0)
 	if err != nil {
@@ -92,7 +92,7 @@ func Inspect(raw []byte) (Message, error) {
 	msg := found.msg
 
 	msg.Body = validText(found.body.plain)
-	if found.body.both() {
+	if found.body.plain != found.body.html {
 		msg.HTMLBody = validText(found.body.html)
 	}
 	msg.BodyLength = len(msg.Body)
@@ -279,14 +279,11 @@ func displayAddresses(header *mail.Header, name string) []string {
 // bodyPart holds the text of a part as each version of the mail shows it. A part without
 // alternatives belongs to both.
 type bodyPart struct {
-	plain    string
-	html     string
-	hasPlain bool
-	hasHTML  bool
-}
-
-func (body bodyPart) both() bool {
-	return body.hasPlain && body.hasHTML && body.plain != body.html
+	plain           string
+	html            string
+	hasPlain        bool
+	hasHTML         bool
+	hasAlternatives bool // The two versions can have identical visible text.
 }
 
 // choose returns the wanted version, or without one the version that says most.
@@ -297,7 +294,7 @@ func (body bodyPart) choose(format string, msg *Message) (string, error) {
 		return "", ErrInput
 	}
 
-	if !body.both() {
+	if !body.hasAlternatives {
 		if body.hasHTML {
 			msg.Format = formatHTML
 		} else if body.hasPlain {
@@ -477,6 +474,11 @@ func (walk *walker) multipart(
 
 		result.hasPlain = result.hasPlain || body.hasPlain
 		result.hasHTML = result.hasHTML || body.hasHTML
+		result.hasAlternatives = result.hasAlternatives || body.hasAlternatives
+	}
+
+	if alternative && result.hasPlain && result.hasHTML {
+		result.hasAlternatives = true
 	}
 
 	result.plain = strings.Join(plains, "\n\n")
