@@ -170,6 +170,9 @@ draft (send_draft only). Do NOT append to Sent (Proton files it); make this beha
 SAVE_SENT_COPY default false.
 Telegram messages: approval request, queued ("sending at HH:MM", cancel link), sent, failed,
 stalled. Never include message bodies in Telegram; subject + recipients only.
+Pending, queued and stalled reminders expire with their action state. Starting execution
+also retires the queued reminder. A delivery retry must still match the current state and
+approval deadline.
 No rate limits. Any recipient allowed (approval is the check).
 
 ## Audit

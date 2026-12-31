@@ -28,7 +28,7 @@ type Event struct {
 // counts how many have run. The base schema deliberately creates actions
 // without the execution flags so the alter migration below can add them to
 // databases created before those columns existed.
-var migrations = []string{schema, alterActions, actionDataFixups}
+var migrations = []string{schema, alterActions, actionDataFixups, telegramReminders}
 
 func Open(ctx context.Context, path string) (*sqlx.DB, error) {
 	err := normalizeLegacyVersion(ctx, path)
@@ -47,8 +47,8 @@ func Open(ctx context.Context, path string) (*sqlx.DB, error) {
 // normalizeLegacyVersion maps a database written by the pre-sqlitestore
 // schema onto the migration numbering above. The old code recorded
 // user_version 1 only after adding the action execution flags and applying
-// the data fixups, which is exactly the state migrations 2 and 3 produce, so
-// such databases are stamped with the full migration count. A version-1
+// the data fixups, which is exactly the state migrations 2 and 3 produce.
+// Start such databases at 3 so later migrations still run. A version-1
 // database cannot occur in the new numbering: sqlitestore applies all
 // pending migrations in one transaction.
 func normalizeLegacyVersion(ctx context.Context, path string) error {
@@ -74,7 +74,7 @@ func normalizeLegacyVersion(ctx context.Context, path string) error {
 
 	err = db.GetContext(ctx, &version, "PRAGMA user_version")
 	if err == nil && version == 1 {
-		_, err = db.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", len(migrations)))
+		_, err = db.ExecContext(ctx, "PRAGMA user_version = 3")
 	}
 
 	closeErr := db.Close()
@@ -160,4 +160,37 @@ ALTER TABLE actions ADD COLUMN execution_started INTEGER NOT NULL DEFAULT 0;
 const actionDataFixups = `
 UPDATE actions SET execution_started=1 WHERE claimed=1;
 UPDATE actions SET expires_at=0 WHERE status='stalled';
+`
+
+// Old reminders carried the action ID in a link on the second line. Preserve
+// terminal notices and the most recent reminder for each still-current state.
+const telegramReminders = `
+ALTER TABLE telegram_outbox ADD COLUMN action_id TEXT;
+ALTER TABLE telegram_outbox ADD COLUMN action_status TEXT;
+CREATE INDEX idx_telegram_action ON telegram_outbox(action_id);
+
+WITH reminders AS (
+	SELECT id, substr(text, instr(text, '/approve/') + length('/approve/')) AS tail,
+		CASE
+			WHEN text GLOB 'Approval requested for *' THEN 'pending'
+			WHEN text GLOB 'Approved, sending at *' OR text GLOB 'Approved, deleting at *' THEN 'approved_queued'
+			WHEN text GLOB 'Action stalled.*' THEN 'stalled'
+		END AS status
+	FROM telegram_outbox WHERE instr(text, '/approve/') > 0
+)
+UPDATE telegram_outbox AS notice
+SET action_id=substr(tail, 1, instr(tail || char(10), char(10))-1), action_status=reminders.status
+FROM reminders WHERE notice.id=reminders.id AND reminders.status IS NOT NULL;
+
+DELETE FROM telegram_outbox WHERE action_status IS NOT NULL AND id NOT IN (
+	SELECT max(notice.id) FROM telegram_outbox AS notice
+	JOIN actions ON actions.id=notice.action_id AND actions.status=notice.action_status
+	WHERE execution_started=0 GROUP BY actions.id
+);
+
+CREATE TRIGGER retire_telegram_reminders AFTER UPDATE OF status, execution_started ON actions
+WHEN NEW.status != OLD.status OR NEW.execution_started != OLD.execution_started
+BEGIN
+	DELETE FROM telegram_outbox WHERE action_id=NEW.id AND action_status IN ('pending','approved_queued','stalled');
+END;
 `

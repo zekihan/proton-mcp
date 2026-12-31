@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -430,6 +431,86 @@ func TestRetryFinalization(t *testing.T) {
 			} else {
 				fx.assertNoDelivery(t)
 			}
+		})
+	}
+}
+
+func TestExpiredReminderIsNotRetried(t *testing.T) {
+	fx := newFixture(t)
+	draft := testDraft(t, fx, "Expire a delayed reminder")
+	action := fx.requestSend(t, draft.UID)
+	fx.approve(t, action.ID, fx.ownerCookie(t, ""))
+	fx.due(t, action.ID)
+	fx.reopen(t)
+	fx.assertStatus(t, action.ID, actions.Stalled)
+
+	// The fixture rejects unknown paths. Leave the notice waiting for a retry.
+	endpoint := fx.service.Telegram.APIURL
+	fx.service.Telegram.APIURL += "/unavailable"
+	fx.tick(t)
+	fx.service.Telegram.APIURL = endpoint
+	var delayed int
+	requireNoError(t, fx.service.DB.GetContext(t.Context(), &delayed,
+		"SELECT count(*) FROM telegram_outbox WHERE try_after>0"))
+	if delayed != 1 {
+		t.Fatalf("delayed reminders = %d, want one", delayed)
+	}
+
+	_, err := fx.service.DB.ExecContext(
+		t.Context(),
+		"UPDATE actions SET expires_at=0 WHERE id=?",
+		action.ID,
+	)
+	requireNoError(t, err)
+	fx.assertStatus(t, action.ID, actions.Expired)
+	var remaining int
+	requireNoError(
+		t,
+		fx.service.DB.GetContext(t.Context(), &remaining, "SELECT count(*) FROM telegram_outbox"),
+	)
+	if remaining != 0 {
+		t.Errorf("expired action left %d outstanding reminders", remaining)
+	}
+	_, err = fx.service.DB.ExecContext(t.Context(), "UPDATE telegram_outbox SET try_after=0")
+	requireNoError(t, err)
+	fx.tick(t)
+	if len(fx.notifications) != 0 {
+		t.Error("retried an obsolete reminder")
+	}
+	fx.assertNoDelivery(t)
+}
+
+func TestReminderReplacedDuringDelivery(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			fx := newFixture(t)
+			draft := testDraft(t, fx, "Change state while delivering")
+			action := fx.requestSend(t, draft.UID)
+			cookie := fx.ownerCookie(t, "")
+			gate := newCallGate(t)
+			slow := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					gate.block()
+					w.WriteHeader(status)
+					_, _ = w.Write([]byte(`{"ok":true}`))
+				}),
+			)
+			t.Cleanup(slow.Close)
+			defer gate.open()
+
+			endpoint := fx.service.Telegram.APIURL
+			fx.service.Telegram.APIURL = slow.URL
+			finish := fx.startTick(t)
+			gate.wait(t)
+			fx.approve(t, action.ID, cookie)
+			gate.open()
+			requireNoError(t, <-finish)
+
+			// Finishing the old HTTP call must neither delete nor delay the new reminder.
+			fx.service.Telegram.APIURL = endpoint
+			fx.tick(t)
+			fx.assertNotifications(t, "Approved, sending at")
+			fx.assertNoDelivery(t)
 		})
 	}
 }
