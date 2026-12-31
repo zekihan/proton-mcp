@@ -85,6 +85,13 @@ func TestReadDistinguishesAlternativesFromMixedParts(t *testing.T) {
 	if err != nil || msg.OtherFormat != "" || msg.Body != "Part one\n\nPart two" {
 		t.Errorf("expected one version with both mixed parts, error %v", err)
 	}
+
+	invitation := "Content-Type: multipart/alternative; boundary=invite\n\n--invite\n" + mixed +
+		"\n--invite\nContent-Type: text/calendar; method=REQUEST\n\nBEGIN:VCALENDAR\nEND:VCALENDAR\n--invite--\n"
+	msg, err = Read([]byte(invitation), ReadOptions{})
+	if err != nil || msg.OtherFormat != "" || msg.Body != "Part one\n\nPart two" {
+		t.Errorf("expected one readable version alongside the calendar, error %v", err)
+	}
 }
 
 func TestReadShowsNamesInTheirLetters(t *testing.T) {

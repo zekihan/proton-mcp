@@ -472,13 +472,12 @@ func (walk *walker) multipart(
 			html = append(html, body.html)
 		}
 
+		// A single mixed child can contain both formats in the same version.
+		distinct := (result.hasPlain && body.hasHTML) || (result.hasHTML && body.hasPlain)
+		result.hasAlternatives = result.hasAlternatives || body.hasAlternatives ||
+			(alternative && distinct)
 		result.hasPlain = result.hasPlain || body.hasPlain
 		result.hasHTML = result.hasHTML || body.hasHTML
-		result.hasAlternatives = result.hasAlternatives || body.hasAlternatives
-	}
-
-	if alternative && result.hasPlain && result.hasHTML {
-		result.hasAlternatives = true
 	}
 
 	result.plain = strings.Join(plains, "\n\n")
